@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Workspace;
 use PDO;
 
-const GH_EVENTS = ['issues','pull_request','check_run','check_suite','status','push','repository','installation','installation_repositories','ping'];
+const GH_EVENTS = ['issues','pull_request','check_run','check_suite','status','push','repository','installation','installation_repositories','deployment','deployment_status','ping'];
 const GH_MAX_LINKS = 100;
 const GH_LEASE = 600;
 const GH_ATTEMPTS = 8;
@@ -71,12 +71,13 @@ final class GitHubApp {
     }
     private function request(string $method,string $path,string $token,?array $body=null): array { return ($this->http)($method,$path,$token,$body); }
     /** Confirm installation belongs to this app, is selected and not suspended. Scope token to one immutable repository ID. */
-    public function access(int $installation,int $repository,bool $contents=false): array {
+    public function access(int $installation,int $repository,bool $contents=false,bool $deployments=false): array {
         $jwt=ghJwt($this->app,$this->pem);
         $info=$this->request('GET','/app/installations/'.$installation,$jwt);
         if (ghId($info['id']??null)!==$installation||ghId($info['app_id']??null)!==(int)$this->app||($info['repository_selection']??'')!=='selected'||!array_key_exists('suspended_at',$info)||$info['suspended_at']!==null) throw new GitHubFailure(403);
         $requested=['metadata'=>'read','issues'=>'read','pull_requests'=>'read','checks'=>'read','statuses'=>'read'];
         if ($contents) $requested['contents']='read';
+        if ($deployments) $requested['deployments']='read';
         $token=$this->request('POST','/app/installations/'.$installation.'/access_tokens',$jwt,['repository_ids'=>[$repository],'permissions'=>$requested]);
         $value=$token['token']??null; $expires=is_string($token['expires_at']??null)?strtotime($token['expires_at']):false;
         if (!is_string($value)||!preg_match('/\A[A-Za-z0-9._~+\/=\-]{10,4096}\z/',$value)||$expires===false||$expires<=time()+180||$expires>time()+3700) throw new GitHubFailure(502);
@@ -241,6 +242,9 @@ function ghReceive(PDO $db,string $raw,string $signature,string $delivery,string
                 elseif(in_array($event,['issues','pull_request'],true)) {
                     $kind=$event==='issues'?'issue':'pull'; $object=$payload[$event==='issues'?'issue':'pull_request']??[];
                     ghQueueRepository($db,$r,$kind,ghId($object['number']??null));
+                } elseif(in_array($event,['deployment','deployment_status'],true)) {
+                    $environment=$payload['deployment']['environment']??null;
+                    if(is_string($environment)&&preg_match('/\Aworkspace-preview-pr-([1-9][0-9]{0,18})\z/',$environment,$m))ghQueueRepository($db,$r,'pull',ghId($m[1]));
                 } else ghQueueRepository($db,$r);
             }
         }
@@ -317,7 +321,10 @@ function ghWork(PDO $db,GitHubApp $app,int $limit=10): array {
             $repo=entity($db,'SELECT * FROM github_repositories WHERE id=? AND active=1 AND generation=?',[$job['repository_binding'],$job['generation']]);
             $link=$job['task_id']===null?null:entity($db,'SELECT * FROM github_task_links WHERE repository_binding=? AND task_id=? AND version=?',[$repo['id'],$job['task_id'],$job['link_version']]);
             $access=$app->access((int)$repo['installation_id'],(int)$repo['repository_id']);
-            if($link)$snapshot=$app->snapshot($access,$link['kind'],(int)$link['number']);
+            if($link){
+                $snapshot=$app->snapshot($access,$link['kind'],(int)$link['number']);
+                if($link['kind']==='pull')$snapshot['developer_experience']=dxObserve($app,$repo,$link,$snapshot,$access);
+            }
         } catch(\Throwable $e) { $error=$e; }
         $state=ghFinish($db,$job,$access,$snapshot,$error);
         $results[]=['id'=>(int)$job['id'],'state'=>$state];
@@ -351,5 +358,6 @@ function ghTaskData(PDO $db,array $user,int $project,int $task): ?array {
     $role=projectRole($db,$user,$project);if(!roleAllows($role,'connections'))return null;
     $repo=query($db,'SELECT * FROM github_repositories WHERE project_id=?',[$project])->fetch();if(!$repo)return null;
     $link=query($db,'SELECT * FROM github_task_links WHERE task_id=? AND project_id=?',[$task,$project])->fetch();
-    return ['repository'=>$repo,'link'=>$link?ghLinkData($link,$repo):null,'manage'=>roleAllows($role,'manage')];
+    $pending=$link&&(bool)query($db,"SELECT 1 FROM github_jobs WHERE repository_binding=? AND generation=? AND task_id=? AND link_version=? AND state IN ('pending','running') LIMIT 1",[$repo['id'],$repo['generation'],$task,$link['version']])->fetchColumn();
+    return ['repository'=>$repo,'link'=>$link?ghLinkData($link,$repo):null,'manage'=>roleAllows($role,'manage'),'pending'=>$pending];
 }

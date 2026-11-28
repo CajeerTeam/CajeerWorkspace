@@ -19,6 +19,8 @@ final class GitHubFixture {
     public string $sha='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     public string $issueState='open';
     public bool $suspended=false;
+    public bool $fork=false;
+    public string $previewState='success';
     public bool $all=false;
     public bool $wrongRepo=false;
     public bool $wrongScope=false;
@@ -37,6 +39,7 @@ final class GitHubFixture {
         if($method==='POST'&&$path==='/app/installations/30/access_tokens'){
             if(($body['repository_ids']??[])!==[40])throw new \RuntimeException('Unexpected repository scope');
             $permissions=['metadata'=>'read','issues'=>'read','pull_requests'=>'read','checks'=>'read','statuses'=>'read'];
+            foreach(['contents','deployments'] as $extra)if(($body['permissions'][$extra]??null)==='read')$permissions[$extra]='read';
             if(($body['permissions']??[])!==$permissions)throw new \RuntimeException('Unexpected permissions');
             if($this->wrongPermissions)$permissions['issues']='write';
             return ['token'=>'ghs_fixture_ephemeral_token','expires_at'=>gmdate('c',time()+($this->expired?30:3600)),'permissions'=>$permissions,'repositories'=>[['id'=>$this->wrongRepo?41:40,'full_name'=>$this->name]]];
@@ -46,7 +49,10 @@ final class GitHubFixture {
         if($this->objectFailure!==null)throw new GitHubFailure($this->objectFailure,$this->retryAt);
         $base='/repos/'.$this->name;
         if($path===$base.'/issues/7')return ['number'=>7,'state'=>$this->issueState,'title'=>'Issue <unsafe>','updated_at'=>'2026-01-01T00:00:00Z'];
-        if($path===$base.'/pulls/8')return ['number'=>8,'state'=>'open','title'=>'PR <unsafe>','updated_at'=>'2026-01-01T00:00:00Z','merged'=>false,'head'=>['sha'=>$this->sha],'base'=>['repo'=>['id'=>40]]];
+        if($path===$base.'/pulls/8')return ['number'=>8,'state'=>'open','title'=>'PR <unsafe>','updated_at'=>'2026-01-01T00:00:00Z','merged'=>false,'head'=>['sha'=>$this->sha,'repo'=>['id'=>$this->fork?41:40]],'base'=>['repo'=>['id'=>40]]];
+        if($path===$base.'/contents/.devcontainer/devcontainer.json?ref='.$this->sha){$blob='{"image":"php:8.4-cli"}';return ['type'=>'file','path'=>'.devcontainer/devcontainer.json','encoding'=>'base64','content'=>base64_encode($blob),'size'=>strlen($blob),'sha'=>sha1('blob '.strlen($blob)."\0".$blob)];}
+        if($path===$base.'/deployments?environment=workspace-preview-pr-8&per_page=100&page=1')return [['id'=>123,'environment'=>'workspace-preview-pr-8','sha'=>$this->sha,'created_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'transient_environment'=>true,'production_environment'=>false]];
+        if($path===$base.'/deployments/123/statuses?per_page=100&page=1')return [['id'=>456,'state'=>$this->previewState,'environment'=>'workspace-preview-pr-8','created_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-30),'environment_url'=>'https://preview.example.test/p/123']];
         if(preg_match('~^'.preg_quote($base,'~').'/commits/'.preg_quote($this->sha,'~').'/check-runs\?filter=latest&per_page=100&page=(\d+)$~',$path,$m)){
             $page=(int)$m[1];$rows=[];
             for($i=($page-1)*100;$i<min($page*100,$this->checkCount);$i++)$rows[]=['id'=>$i+1,'head_sha'=>$this->wrongCheckSha?str_repeat('f',40):$this->sha,'name'=>'test <'.$i.'>','status'=>$i===0?'completed':'in_progress','conclusion'=>$i===0?'success':null];

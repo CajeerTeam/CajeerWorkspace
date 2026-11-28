@@ -5,7 +5,7 @@ require dirname(__DIR__).'/app/bootstrap.php';
 require ROOT.'/app/Web.php';
 require __DIR__.'/github_fixture.php';
 function gclean(string $dir): void { foreach(new \FilesystemIterator($dir) as $e){if($e->isDir()&&!$e->isLink())gclean($e->getPathname());else unlink($e->getPathname());}rmdir($dir); }
-$dir=sys_get_temp_dir().'/cws-github-'.gkey();mkdir($dir,0700);putenv('WORKSPACE_DATA='.$dir);putenv('WORKSPACE_DB=sqlite');putenv('WORKSPACE_CONFIG');$gh_checks=0;
+$dir=sys_get_temp_dir().'/cws-github-'.gkey();mkdir($dir,0700);putenv('WORKSPACE_DATA='.$dir);putenv('WORKSPACE_DB=sqlite');putenv('WORKSPACE_CONFIG');$gh_checks=0;putenv('WORKSPACE_GITHUB_PREVIEWS={"40":{"host":"preview.example.test","ttl_hours":2}}');
 try {
     $db=database(true);
     addUser($db,'owner@example.test','Owner','owner','sample-password-only',true);addUser($db,'dev@example.test','Dev','developer','sample-password-only');
@@ -28,6 +28,7 @@ try {
     gcheck(count(ghWork($db,$app,10))===3,'worker drains jobs');
     $view=fn()=>ghTaskData($db,$owner,$p,$task);gcheck($view()['link']['data']['head_sha']===$fixture->sha,'PR snapshot in task');
     gcheck(ghTaskData($db,$dev,$p,$task)['link']['data']['checks'][0]['conclusion']==='success','permitted developer read');
+    gcheck(dxTask($view(),$task,time())['preview']['state']==='success'&&dxTask($view(),$task,time())['container']['state']==='found','preview and devcontainer persisted');
     $org=createOrganization($db,$owner,'Other tenant');$otherOwner=organizationUser($db,['id'=>1],$org);
     gdeny(fn()=>ghPage($db,$otherOwner,$p),404,'cross tenant read denied');
     $secret=str_repeat('s',32);$body=fn($extra)=>json_encode(['installation'=>['id'=>30],'repository'=>['id'=>40]]+$extra,JSON_THROW_ON_ERROR);
@@ -37,7 +38,10 @@ try {
     gcheck($event('pull_request',$raw,$id)==='accepted'&&$pending()===2,'PR event targeted');
     gcheck($event('pull_request',$raw,$id)==='duplicate'&&$pending()===2,'delivery dedupe');
     gdeny(fn()=>$event('pull_request',$raw.' ',$id),409,'conflicting delivery');
+    gcheck(!isset(dxTask($view(),$task,time())['preview']['url']),'pending PR event hides previous preview');
     $fixture->sha=str_repeat('b',40);ghWork($db,$app,10);gcheck($view()['link']['data']['head_sha']===$fixture->sha,'fetch current SHA not event payload');
+    gcheck(dxTask($view(),$task,time())['preview']['sha']===$fixture->sha,'new SHA preview');
+    $fixture->previewState='inactive';$event('deployment_status',$body(['deployment'=>['environment'=>'workspace-preview-pr-8']]));ghWork($db,$app,10);gcheck(dxTask($view(),$task,time())['preview']['state']==='inactive','deployment event reconciles inactive');$fixture->previewState='success';
     $fixture->issueState='closed';ghManual($db,$p);ghManual($db,$p);gcheck($pending()===3,'manual coalescing');ghWork($db,$app,10);
     gcheck(ghTaskData($db,$owner,$p,$issue)['link']['data']['state']==='closed','missed event restored by reconcile');
     ghManual($db,$p);$claimed=ghClaim($db);gcheck($claimed!==null&&ghClaim($db)===null,'one running job per repository');

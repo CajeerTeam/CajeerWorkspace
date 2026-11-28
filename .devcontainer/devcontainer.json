@@ -1,0 +1,10 @@
+{
+  "name": "CajeerWorkspace PHP development",
+  "build": {"dockerfile": "Dockerfile"},
+  "remoteUser": "workspace",
+  "updateRemoteUserUID": true,
+  "forwardPorts": [8080],
+  "portsAttributes": {"8080": {"label": "Workspace HTTP", "onAutoForward": "notify"}},
+  "postCreateCommand": "php bin/workspace doctor",
+  "customizations": {"vscode": {"extensions": ["bmewburn.vscode-intelephense-client"]}}
+}

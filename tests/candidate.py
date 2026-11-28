@@ -76,8 +76,6 @@ class CandidateTests(unittest.TestCase):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
         after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
-        for n in ('workspace_saved_queries','workspace_handoffs','workspace_pr_refs'):after['tables'][n]={'rows':0,'sha256':'b'*64}
-        for n in ('workspace_saved_queries_id_seq','workspace_handoffs_id_seq'):after['sequences'][n]={'last_value':1,'is_called':False}
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4
         self.assertFalse(candidate.migrated_matches(before,after))
@@ -102,7 +100,7 @@ class CandidateTests(unittest.TestCase):
         def smoke(folder,version,env,upgrade=False):
             with closing(sqlite3.connect(db)) as c, c:
                 current=c.execute('PRAGMA user_version').fetchone()[0]
-                if version==candidate.NEW and current==candidate.OLD_SCHEMA and upgrade:
+                if version==candidate.NEW and candidate.OLD_SCHEMA!=candidate.SCHEMA and current==candidate.OLD_SCHEMA and upgrade:
                     sql=ROOT/'database/052.sql';c.executescript(sql.read_text());c.execute('INSERT INTO schema_migrations(version,sha256,origin) VALUES(?,?,?)',(52,recovery.digest(sql),'applied'));c.execute('PRAGMA user_version=52')
                 self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],candidate.SCHEMA if version==candidate.NEW else candidate.OLD_SCHEMA)
         with patch.dict(os.environ,{'WORKSPACE_RECOVERY_OFFLINE':'1','WORKSPACE_DB':'sqlite'}),patch.object(candidate,'smoke',side_effect=smoke):

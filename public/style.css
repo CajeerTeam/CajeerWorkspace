@@ -234,3 +234,5 @@ textarea {font:inherit;min-width:0;width:100%;padding:8px 10px;border:1px solid 
   .today-top { align-items: center; margin: 4px 0 10px; }
   .today-card dl { gap: 4px; }
 }
+
+.dx-command{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow:auto}

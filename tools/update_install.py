@@ -157,7 +157,7 @@ def controls(before, after, target_schema):
         require(before==after,'Unexpected changes to same-schema data')
     elif before['schema']==51 and target_schema==52:
         import candidate
-        require(candidate.migrated_matches(before,after),'Migration 52 changed existing data or control totals')
+        require(candidate.migrated_51_to_52_matches(before,after),'Migration 52 changed existing data or control totals')
     else:
         # Forward schema changes may alter tables, but financial balances and referenced files must survive.
         require(all(before[k]==after[k] for k in ('cash','ledger','objects')),'Financial or document control totals changed')

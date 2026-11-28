@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.9.0', '1.9.1'
-OLD_SCHEMA, SCHEMA = 51, 52
+OLD, NEW = '1.9.1', '1.9.2'
+OLD_SCHEMA, SCHEMA = 52, 52
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -195,14 +195,19 @@ def old_snapshot(folder, backend, data, objects, env):
 
 
 def migrated_matches(before, after):
+    # This release changes no schema or persistent data during offline switch.
+    return before.get('schema')==OLD_SCHEMA and after.get('schema')==SCHEMA and recovery.canonical(before)==recovery.canonical(after)
+
+
+def migrated_51_to_52_matches(before, after):
     # Only migration 52's new tables and sequences may differ; existing data is immutable.
-    if before['schema']!=OLD_SCHEMA or after['schema']!=SCHEMA: return False
+    if before['schema']!=51 or after['schema']!=52: return False
     if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')): return False
     old,new=before['tables'],after['tables']
     added={'workspace_saved_queries','workspace_handoffs','workspace_pr_refs'}
     if set(new)!=set(old)|added: return False
     if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'): return False
-    if old['schema_migrations']['rows']!=OLD_SCHEMA or new['schema_migrations']['rows']!=SCHEMA: return False
+    if old['schema_migrations']['rows']!=51 or new['schema_migrations']['rows']!=52: return False
     if any(new[k]['rows']!=0 for k in ('workspace_saved_queries','workspace_handoffs')): return False
     a,b=before['sequences'],after['sequences']
     if isinstance(a,dict):
@@ -217,7 +222,7 @@ def smoke(folder, version, env, upgrade=False):
     require(json.loads(command(cli+['doctor'],env))['ok'],'PHP runtime requirements failed')
     m=json.loads(command(cli+['migrations'],env))
     require(m['target']==expected,'Unexpected target schema')
-    if upgrade and m['current']==OLD_SCHEMA and m['pending']==[SCHEMA]:
+    if upgrade and OLD_SCHEMA!=SCHEMA and m['current']==OLD_SCHEMA and m['pending']==[SCHEMA]:
         command(cli+['upgrade'],env)
         m=json.loads(command(cli+['migrations'],env))
     require(m['current']==expected and not m['pending'],'Schema not ready')
@@ -254,7 +259,7 @@ def switch(root, target, backup, backup_sha, data, objects):
         if target==OLD:
             # Rollback requires the exact pre-upgrade schema and state.
             try: restored=old_snapshot(old_folder,backend,data,objects,env)
-            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of schema 51 using {OLD} recovery tools') from exc
+            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of schema 52 using {OLD} recovery tools') from exc
             require(recovery.canonical(restored)==recovery.canonical(before),'Restored state differs from pre-upgrade backup')
             smoke(old_folder,OLD,env)
             require(recovery.canonical(old_snapshot(old_folder,backend,data,objects,env))==recovery.canonical(before),'Restored state changed')

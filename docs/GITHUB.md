@@ -1,4 +1,6 @@
-# GitHub App · 0.4.0
+# GitHub App · 1.9.2
+
+Для devcontainer и временных preview дополнительно используйте [DEVELOPER_EXPERIENCE.md](DEVELOPER_EXPERIENCE.md): Contents read, выбранные repository ID, Deployments read и события deployment/deployment_status.
 
 ## Подключение
 

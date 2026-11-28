@@ -30,6 +30,8 @@ def run(tmp):
             db.execute("INSERT INTO github_repositories(project_id,repository_id,installation_id,full_name) VALUES(1,40,30,'owner/example')")
         expect(plain.post(task,'github.link',kind='pull',number=8)[0]==403,'link requires MFA')
         expect(owner.post(task,'github.link',kind='pull',number=8)[0]==200,'link saved in task')
+        expect(b'vscode://vscode.git/clone?url=' in owner.call(task)[1],'IDE repository link in task')
+        expect(b'vscode://vscode.git/clone?url=' not in public.call(task)[1],'anonymous cannot see IDE link')
         expect(public.call(page)[3].endswith('?p=login'),'anonymous GitHub page denied')
         def send(event, payload, ident=None, sign=True):
             raw=json.dumps(payload,separators=(',',':')).encode()
@@ -53,6 +55,7 @@ def run(tmp):
             expect(db.execute('SELECT active FROM github_repositories').fetchone()[0]==0,'repository disabled')
             expect(db.execute("SELECT count(*) FROM github_jobs WHERE state='pending'").fetchone()[0]==0,'queue revoked')
         expect('Отключено'.encode() in owner.call(page)[1],'disabled state visible')
+        expect(b'vscode://vscode.git/clone?url=' not in owner.call(task)[1],'revocation hides IDE and preview')
 
 if __name__=='__main__':
     with TemporaryDirectory() as temp:run(Path(temp))
