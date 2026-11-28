@@ -76,7 +76,7 @@ def validate_payload(payload):
     migrations = {name: sha(data) for name, data in payload.items() if name.startswith("database/") and name.endswith(".sql")}
     if freeze != {"schema": n, "migrations": migrations}:
         raise ValueError("Frozen schema mismatch")
-    if sha(payload["config/compatibility.json"]) != "7426a0638967292d76b426b70d1bc008d4605de6b9682ee20df7c636307021c2":
+    if sha(payload["config/compatibility.json"]) != "3bbffd4c48e82c8469fc8ccde391bb9b4d9f5fadfa5bf0c762c3a2ad533bd31c":
         raise ValueError("Release compatibility matrix changed")
     matrix = json.loads(payload["config/compatibility.json"])
     if matrix["version"] != version or matrix["schema"] != n:

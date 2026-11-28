@@ -1,4 +1,4 @@
-# CajeerWorkspace · PHP 1.8.7
+# CajeerWorkspace · PHP 1.8.8
 
 Веб-приложение для команды, которая ведёт собственные, клиентские и open-source проекты. Владелец создаёт проект, тимлид назначает задачу, разработчик отмечает результат. Бухгалтер проводит поступление или расход, юрист загружает договор и его редакции. Каждая из этих операций сохраняется в SQLite или PostgreSQL.
 
@@ -19,7 +19,7 @@ php -S 127.0.0.1:8080 -t public
 
 Остановите HTTP/FPM, cron и CLI; отдельно сохраните старый код и конфигурацию. На новом коде выполните `php bin/workspace doctor`, `php bin/workspace migrations` и `php bin/workspace upgrade`. Перед изменением схемы создаётся проверенный снимок SQLite с SHA-256. Можно передать абсолютный путь новой копии; без аргумента копия сохраняется в каталоге данных. Все миграции и их журнал фиксируются атомарно. Повтор команды безопасен, веб-запросы не обновляют схему. Полная процедура, проверка и возврат: [UPGRADE.md](docs/UPGRADE.md).
 
-Полный дистрибутив собирается `python3 tools/release.py build` и проверяется `python3 tools/release.py verify dist/CajeerWorkspace-1.8.7.zip`. Сборка формирует внутренний SHA256SUMS и отдельную SHA-256 сумму ZIP. Python не требуется для веб-приложения; локальный исполнитель деплоя требует Python 3.9+ на Linux.
+Полный дистрибутив собирается `python3 tools/release.py build` и проверяется `python3 tools/release.py verify dist/CajeerWorkspace-1.8.8.zip`. Сборка формирует внутренний SHA256SUMS и отдельную SHA-256 сумму ZIP. Python не требуется для веб-приложения; локальный исполнитель деплоя требует Python 3.9+ на Linux.
 
 ## Рабочие команды 1.1.x
 
@@ -42,7 +42,7 @@ php -S 127.0.0.1:8080 -t public
 | `php bin/workspace updates:download` | Проверенная загрузка полного пакета в приватный каталог |
 | `php bin/workspace updates:plan /path/to/previous.zip` | Сверка исходного пакета, дерева и предварительный план без установки |
 | `python3 tools/github_release.py --help` | Публикация принятого полного пакета в GitHub Releases |
-| `python3 tools/production.py --help` | Допуск, подпись, переход 1.8.6 → 1.8.7; см. PRODUCTION.md |
+| `python3 tools/production.py --help` | Допуск, подпись, переход 1.8.7 → 1.8.8; см. PRODUCTION.md |
 | `python3 tools/recovery.py --help` | Офлайн-копирование и восстановление; см. RECOVERY.md |
 
 Для production используйте только `public/` как docroot, проверьте `/health.php` на FPM и пройдите [регламент допуска](docs/PRODUCTION.md). Переход с 1.5.1 на 1.5.2 обновляет схему 44 → 45 (SQLite/PostgreSQL); возврат допускается после проверки исходного снимка. Перед обновлением остановите процессы записи, сохраните проверенную копию данных, объектов, кода и конфигурации. Не используйте ZIP изменений как подписанный дистрибутив.
@@ -410,3 +410,7 @@ AI-черновики 1.3.2: новая задача, отчёт, release notes,
 ## PostgreSQL Import, Counters & Recovery (1.8.7)
 
 Полная проверка переноса SQLite → PostgreSQL, условные нативные UPSERT счётчиков входа и AI, проверка логического recovery-снимка и отдельная recovery-матрица PostgreSQL 14/16. Схема 51 сохранена. См. [ORGANIZATIONS.md](docs/ORGANIZATIONS.md), [RECOVERY.md](docs/RECOVERY.md) и [PRODUCTION.md](docs/PRODUCTION.md).
+
+## Financial Books & Capacity Acceptance (1.8.8)
+
+Проверка ранее созданных финансовых периодов и сохранённых недель доступна в существующих разделах книг и ёмкости. Регламент: [FINANCIAL_BOOKS.md](docs/FINANCIAL_BOOKS.md) и [CAPACITY.md](docs/CAPACITY.md). Схема 51 сохраняется; закрытые периоды и исторические недели не переписываются.

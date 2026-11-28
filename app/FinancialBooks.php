@@ -52,11 +52,22 @@ function supplierBeforeApproval(PDO $db,array $request): ?int {
     $entry=entity($db,'SELECT credit_id FROM accounting_entries WHERE id=? AND organization_id=?',[$b['entry_id'],$b['organization_id']]);return (int)$entry['credit_id'];
 }
 function bookTrial(PDO $db,int $org,int $entity,string $start,string $end): array {
+    return bookTrialReport($db,$org,$entity,$start,$end)['trial'];
+}
+function bookTrialReport(PDO $db,int $org,int $entity,string $start,string $end): array {
     // PDO execute(array) binds values as strings; COALESCE has no column affinity in SQLite.
     // Cast the parameter (not the IDs) to preserve integer comparison on both backends.
-    $rows=query($db,'SELECT e.*,d.code debit_code,c.code credit_code FROM accounting_entries e JOIN accounting_accounts d ON d.id=e.debit_id JOIN accounting_accounts c ON c.id=e.credit_id LEFT JOIN finance_book_projects p ON p.project_id=e.project_id LEFT JOIN finance_book_allocations a ON a.entry_id=e.id WHERE e.organization_id=? AND COALESCE(p.entity_id,a.entity_id,0)=CAST(? AS BIGINT) AND e.booked_on<=? ORDER BY e.id',[$org,$entity,$end]);
-    $out=[];while($r=$rows->fetch()){
+    $rows=query($db,'SELECT e.*,d.code debit_code,c.code credit_code FROM accounting_entries e JOIN accounting_accounts d ON d.id=e.debit_id AND d.organization_id=e.organization_id JOIN accounting_accounts c ON c.id=e.credit_id AND c.organization_id=e.organization_id LEFT JOIN finance_book_projects p ON p.project_id=e.project_id AND p.organization_id=e.organization_id LEFT JOIN finance_book_allocations a ON a.entry_id=e.id AND a.organization_id=e.organization_id WHERE e.organization_id=? AND COALESCE(p.entity_id,a.entity_id,0)=CAST(? AS BIGINT) AND e.booked_on<=? ORDER BY e.id',[$org,$entity,$end]);
+    $out=[];$entries=0;while($r=$rows->fetch()){
+        ++$entries;
         foreach(['debit'=>1,'credit'=>-1] as $side=>$sign){$k=$r[$side.'_code'];$cur=$r['currency'];$out[$cur][$k]??=['opening'=>0,'debit'=>0,'credit'=>0,'closing'=>0];$v=(int)$r['amount_minor'];$t=&$out[$cur][$k];$field=$r['booked_on']<$start||$r['kind']==='opening'?'opening':$side;$t[$field]=accountingAdd($t[$field],$field==='opening'?$sign*$v:$v);$t['closing']=accountingAdd($t['closing'],$sign*$v);unset($t);}
+    }return ['trial'=>$out,'entries'=>$entries,'balances'=>bookTrialBalances($out)];
+}
+function bookTrialBalances(array $trial): array {
+    $out=[];foreach($trial as $currency=>$rows){
+        $total=['opening'=>0,'debit'=>0,'credit'=>0,'closing'=>0];
+        foreach($rows as $row)foreach($total as $k=>$v)$total[$k]=accountingAdd($v,$row[$k]);
+        $out[$currency]=$total+['ok'=>$total['opening']===0&&$total['closing']===0&&$total['debit']===$total['credit']];
     }return $out;
 }
 // Supplier subledger as of the selected date, tied to the same liability account.
@@ -104,8 +115,8 @@ function bookCommand(PDO $db,array $user,string $key,string $act,array $form): i
             $id=numberId($f['id']);$p=entity($db,'SELECT * FROM finance_book_periods WHERE id=? AND entity_id=?',[$id,$e]);
             if($p['closed_at']!==null||$p['ends_on']>=gmdate('Y-m-d')||query($db,'SELECT 1 FROM finance_book_periods WHERE entity_id=? AND starts_on<? AND closed_at IS NULL',[$e,$p['starts_on']])->fetchColumn())throw new Problem('Закройте завершённые периоды по порядку.',409);
             if(query($db,"SELECT 1 FROM payment_requests r JOIN finance_book_projects p ON p.project_id=r.project_id WHERE p.entity_id=? AND r.status='pending' AND r.booked_on<=?",[$e,$p['ends_on']])->fetchColumn())throw new Problem('Есть ожидающие платежи.',409);
-            $trial=bookTrial($db,$org,$e,$p['starts_on'],$p['ends_on']);
-            foreach($trial as $currency=>$rows){$total=['opening'=>0,'debit'=>0,'credit'=>0,'closing'=>0];foreach($rows as $row)foreach($total as $k=>$v)$total[$k]=accountingAdd($v,$row[$k]);if($total['opening']!==0||$total['closing']!==0||$total['debit']!==$total['credit'])throw new Problem('Книга не сбалансирована: '.$currency,409);}
+            $review=bookTrialReport($db,$org,$e,$p['starts_on'],$p['ends_on']);$trial=$review['trial'];
+            foreach($review['balances'] as $currency=>$row)if(!$row['ok'])throw new Problem('Книга не сбалансирована: '.$currency,409);
             foreach(bookPayableControl($trial,bookPayableAt($db,$e,$p['ends_on'])) as $c=>$row)if(!$row['ok'])throw new Problem('Задолженность поставщикам не сходится: '.$c,409);
             foreach(bookCashControl($db,$org,$p['ends_on']) as $row)if(!$row['ok'])throw new Problem('Распределение кассы не сходится.',409);
             if(!accountingReconcile($db,$org)['ok'])throw new Problem('Общая касса не сверена.',409);
@@ -144,12 +155,12 @@ function booksPage(PDO $db,array $user,?int $entityId,?int $periodId,?int $befor
         $u=accountingUser($db,$user);$org=(int)$u['organization_id'];$entities=query($db,'SELECT id,name FROM legal_entities WHERE organization_id=? ORDER BY name,id',[$org])->fetchAll();$entityId??=(int)($entities[0]['id']??0);
         if($entityId)entity($db,'SELECT id FROM legal_entities WHERE id=? AND organization_id=?',[$entityId,$org]);
         $periods=query($db,'SELECT * FROM finance_book_periods WHERE entity_id=? ORDER BY starts_on DESC',[$entityId])->fetchAll();$period=$periodId===null?($periods[0]??null):entity($db,'SELECT * FROM finance_book_periods WHERE entity_id=? AND id=?',[$entityId,$periodId]);
-        $start=$period['starts_on']??gmdate('Y-m-01');$end=$period['ends_on']??gmdate('Y-m-d');$trial=$entityId?bookTrial($db,$org,$entityId,$start,$end):[];$unallocated=bookTrial($db,$org,0,$start,$end);
+        $start=$period['starts_on']??gmdate('Y-m-01');$end=$period['ends_on']??gmdate('Y-m-d');$periodReview=$entityId?bookTrialReport($db,$org,$entityId,$start,$end):['trial'=>[],'entries'=>0,'balances'=>[]];$trial=$periodReview['trial'];$unallocated=bookTrial($db,$org,0,$start,$end);
         $projects=query($db,'SELECT p.id,p.title,m.entity_id FROM projects p LEFT JOIN finance_book_projects m ON m.project_id=p.id WHERE p.organization_id=? ORDER BY p.id',[$org])->fetchAll();$suppliers=query($db,'SELECT id,name FROM counterparties WHERE organization_id=? ORDER BY name,id',[$org])->fetchAll();
         $openings=query($db,"SELECT j.* FROM accounting_entries j LEFT JOIN finance_book_allocations a ON a.entry_id=j.id WHERE j.organization_id=? AND j.kind='opening' AND a.entry_id IS NULL ORDER BY j.id",[$org])->fetchAll();
         $args=[$entityId];if($before!==null)$args[]=$before;$bills=query($db,'SELECT b.*,c.name supplier_name FROM supplier_bills b JOIN counterparties c ON c.id=b.supplier_id WHERE b.entity_id=?'.($before!==null?' AND b.id<?':'').' ORDER BY b.id DESC LIMIT 51',$args)->fetchAll();foreach($bills as &$b){$b+=bookBalance($db,$b);$b['movements']=query($db,'SELECT r.id,r.status,r.amount_minor,r.booked_on,s.kind,s.reference FROM supplier_payments s JOIN payment_requests r ON r.id=s.request_id WHERE s.bill_id=? ORDER BY r.id DESC',[$b['id']])->fetchAll();}unset($b);
         $totals=[];foreach(query($db,'SELECT * FROM supplier_bills WHERE entity_id=?',[$entityId])->fetchAll() as $b){$c=$b['currency'];$v=bookBalance($db,$b);$totals[$c]??=['outstanding'=>0,'overdue'=>0,'pending'=>0,'pending_refund'=>0];foreach(['outstanding','pending','pending_refund'] as $k)$totals[$c][$k]=accountingAdd($totals[$c][$k],$v[$k]);if($b['due_on']<gmdate('Y-m-d'))$totals[$c]['overdue']=accountingAdd($totals[$c]['overdue'],$v['outstanding']);}
         $payables=bookPayableAt($db,$entityId,$end);$payableControl=bookPayableControl($trial,$payables);$cashControl=bookCashControl($db,$org,$end);
-        $writable=true;try{accountingUser($db,$u,true);}catch(Problem){$writable=false;}$active=accountingActive($db,$org);$owner=$u['role']==='owner';$nextBefore=count($bills)>50?(int)$bills[49]['id']:null;$bills=array_slice($bills,0,50);return compact('entities','entityId','periods','period','trial','unallocated','projects','suppliers','openings','bills','totals','payables','payableControl','cashControl','writable','active','owner','nextBefore');
+        $writable=true;try{accountingUser($db,$u,true);}catch(Problem){$writable=false;}$active=accountingActive($db,$org);$owner=$u['role']==='owner';$nextBefore=count($bills)>50?(int)$bills[49]['id']:null;$bills=array_slice($bills,0,50);return compact('entities','entityId','periods','period','trial','periodReview','start','end','unallocated','projects','suppliers','openings','bills','totals','payables','payableControl','cashControl','writable','active','owner','nextBefore');
     });
 }

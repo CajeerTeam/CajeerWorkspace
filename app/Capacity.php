@@ -17,6 +17,20 @@ function capacityTotal(array $days): int {return array_sum(array_map('intval',ar
 function capacityDays(array $form): array {
     $days=[];foreach(CAPACITY_DAYS as $k=>$label)$days[$k]=workloadInt($form[$k]??null,0,1440);return $days;
 }
+// One canonical ordered list for columns and values; no hand-counted placeholders.
+function capacityCalendarColumns(): array {
+    return ['organization_id','user_id','week_on',...array_keys(CAPACITY_DAYS),'reason','actor_id','updated_at'];
+}
+function capacityCalendarSql(): string {
+    $columns=capacityCalendarColumns();
+    $updates=array_map(static fn(string $column):string=>$column.'=excluded.'.$column,array_slice($columns,3));
+    return 'INSERT INTO capacity_weeks('.implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).') ON CONFLICT(organization_id,user_id,week_on) DO UPDATE SET '.implode(',',$updates);
+}
+function capacityCalendarWrite(PDO $db,int $org,int $uid,string $week,array $days,string $reason,int $actor): void {
+    $days=capacityDays($days);
+    $values=[$org,$uid,$week,...array_values($days),$reason,$actor,time()];
+    query($db,capacityCalendarSql(),$values);
+}
 function capacityCalendar(PDO $db,int $org,int $uid,string $week): ?array {
     return query($db,'SELECT * FROM capacity_weeks WHERE organization_id=? AND user_id=? AND week_on=?',[$org,$uid,$week])->fetch()?:null;
 }
@@ -74,7 +88,7 @@ function capacityCommand(PDO $db,array $user,string $key,string $act,array $f): 
             $before=capacityCalendar($db,$org,$uid,$week);
             organizationUser($db,['id'=>$uid],$org);
             if(capacityAllocated($db,$org,$uid,$week)>capacityTotal($payload))throw new Problem('Сначала перераспределите лишнюю ёмкость.',409);
-            query($db,'INSERT INTO capacity_weeks(organization_id,user_id,week_on,mon,tue,wed,thu,fri,sat,sun,reason,actor_id,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(organization_id,user_id,week_on) DO UPDATE SET mon=excluded.mon,tue=excluded.tue,wed=excluded.wed,thu=excluded.thu,fri=excluded.fri,sat=excluded.sat,sun=excluded.sun,reason=excluded.reason,actor_id=excluded.actor_id,updated_at=excluded.updated_at',[$org,$uid,$week,...array_values($payload),$reason,$actor,time()]);
+            capacityCalendarWrite($db,$org,$uid,$week,$payload,$reason,$actor);
             $after=$payload;
         }elseif($act==='capacity.assign'){
             entity($db,'SELECT id FROM projects WHERE organization_id=? AND id=?',[$org,$payload['project']]);
@@ -107,6 +121,18 @@ function capacityForecast(array $demand,array $weeks): array {
     foreach($weeks as $week=>$supply){foreach($remaining as $p=>$left){$cap=(int)($supply[$p]??0);$used=min($left,$cap);$remaining[$p]-=$used;$out[$p][$week]=['capacity'=>$cap,'covered'=>$used,'remaining'=>$remaining[$p]];}}
     return $out;
 }
+// Review persisted data, including former members and legacy allocations with no calendar.
+// This is not a reconstruction of past permissions: validity uses current membership.
+function capacityWeekReview(array $calendars,array $allocations,array $people): array {
+    $rows=[];
+    foreach($calendars as $c){$uid=(int)$c['user_id'];$rows[$uid]=['available'=>capacityTotal($c),'allocated'=>0,'unverified'=>0];}
+    foreach($allocations as $a){$uid=(int)$a['user_id'];$n=(int)$a['minutes'];if($n===0)continue;
+        $rows[$uid]??=['available'=>null,'allocated'=>0,'unverified'=>0];
+        $rows[$uid]['allocated']+=$n;if(!$a['valid'])$rows[$uid]['unverified']+=$n;
+    }
+    foreach($rows as $uid=>&$row){$row['active']=isset($people[$uid]);$row['remaining']=$row['available']===null?null:$row['available']-$row['allocated'];}unset($row);
+    ksort($rows,SORT_NUMERIC);return $rows;
+}
 function capacityPage(PDO $db,array $user,string $week): array {
     $u=capacityAccess($db,$user);$org=(int)$u['organization_id'];weekStart($week);
     return atomic($db,function()use($db,$u,$org,$week){
@@ -132,6 +158,6 @@ function capacityPage(PDO $db,array $user,string $week): array {
             }
         }
         $history=query($db,"SELECT a.*,u.name FROM audit_events a LEFT JOIN users u ON u.id=a.actor_id WHERE a.organization_id=? AND a.event IN ('capacity.calendar','capacity.assign','capacity.transfer') ORDER BY a.id DESC LIMIT 50",[$org])->fetchAll();
-        return ['week'=>$week,'snapshot'=>capacityFingerprint($data),'calendars'=>array_column($data['calendars'],null,'user_id'),'allocations'=>$summary,'people'=>$people,'teams'=>$teams,'projects'=>$projects,'teamTotals'=>$teamTotals,'demand'=>$demand,'forecast'=>capacityForecast($demand,$weeks),'history'=>$history,'editable'=>$week>=capacityCurrentWeek()];
+        return ['week'=>$week,'snapshot'=>capacityFingerprint($data),'calendars'=>array_column($data['calendars'],null,'user_id'),'allocations'=>$summary,'weekReview'=>capacityWeekReview($data['calendars'],$summary,$people),'people'=>$people,'teams'=>$teams,'projects'=>$projects,'teamTotals'=>$teamTotals,'demand'=>$demand,'forecast'=>capacityForecast($demand,$weeks),'history'=>$history,'editable'=>$week>=capacityCurrentWeek()];
     });
 }

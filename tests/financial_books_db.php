@@ -38,6 +38,9 @@ $page=booksPage($db,$owner,$ea,null,null);fbCheck($page['payableControl']['EUR']
 fbCheck($page['trial']['EUR']['AP-LIAB']===['opening'=>-5000,'debit'=>0,'credit'=>1000,'closing'=>-6000],'next period opening and refund');
 fbCheck(bookTrial($db,1,$ea,$start,$past)===$historical&&bookPayableAt($db,$ea,$past)===$historicalDebt,'historical ledger and debt immutable');
 fbCheck(bookTrial($db,1,$eb,$start,$past)===$trialB,'other entity historical ledger immutable');
+$oldPage=booksPage($db,$owner,$ea,$pa,null);fbCheck($oldPage['periodReview']['entries']===3&&$oldPage['periodReview']['balances']['EUR']['ok'],'historical period review counts original entries');
+fbCheck($oldPage['payableControl']['EUR']===['ledger'=>5000,'debt'=>5000,'ok'=>true]&&$oldPage['totals']['EUR']['outstanding']===6000,'historical and current debt separate');
+fbCheck(bookTrialReport($db,1,$ea,'2000-01-01','2000-01-02')===['trial'=>[],'entries'=>0,'balances'=>[]],'empty historical period is not verified');
 fbCheck($page['unallocated']['GBP']['1000']['closing']===2000,'unallocated GBP visible in page');
 $cancel=$cmd($acc,'bill',['reference'=>'A-2','booked_on'=>$today,'due_on'=>$future]+$bill);$cmd($acc,'cancel',['entity_id'=>$ea,'id'=>$cancel,'booked_on'=>$today,'memo'=>'Duplicate document corrected']);fbCheck(bookBalance($db,$read($cancel))['outstanding']===0,'cancel unpaid');
 $org=createOrganization($db,$owner,'Other');$foreign=organizationUser($db,['id'=>1,'name'=>'Owner'],$org);fbDeny(fn()=>booksPage($db,$foreign,$ea,null,null));$_SESSION['mfa_at']=0;fbDeny(fn()=>booksPage($db,$owner,$ea,null,null));$_SESSION['mfa_at']=time();ob_start();pageView('books','Финансовые книги',$owner,booksPage($db,$owner,$ea,null,null));$html=ob_get_clean();fbCheck(str_contains($html,'AP-LIAB')&&str_contains($html,'Supplier'),'web render');

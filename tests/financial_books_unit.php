@@ -9,4 +9,5 @@ $r=bookPayableControl(['EUR'=>['AP-LIAB'=>['closing'=>50]]],['totals'=>['EUR'=>-
 fbUnit(bookReportInteger('12345')===12345);fbUnit(bookReportInteger('-12345')===-12345);fbUnit(bookReportInteger(0)===0);
 foreach(['999999999999999999999999','1.25',PHP_INT_MIN,'nan'] as $bad){try{bookReportInteger($bad);throw new \RuntimeException('Invalid amount accepted');}catch(Problem){fbUnit(true);}}
 foreach(['books.assign','books.allocate','books.period','books.close','books.bill','books.pay','books.refund','books.cancel'] as $act)fbUnit(sensitiveAction($act));
+$balances=bookTrialBalances(['EUR'=>['A'=>['opening'=>100,'debit'=>10,'credit'=>0,'closing'=>110],'B'=>['opening'=>-100,'debit'=>0,'credit'=>10,'closing'=>-110]],'USD'=>['A'=>['opening'=>0,'debit'=>1,'credit'=>0,'closing'=>1]]]);fbUnit($balances['EUR']['ok']&&!$balances['USD']['ok']);fbUnit(bookTrialBalances([])===[]);
 echo "OK · $n financial books unit checks\n";
