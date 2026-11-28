@@ -29,7 +29,43 @@ $form=['release_id'=>$rel,'edition_id'=>$ed,'page_key'=>$key,'forum_source_id'=>
 $id=editorialCreate($db,$u,$p,$request,$form);rc(editorialCreate($db,$u,$p,$request,$form)===$id,'create idempotent');rc($ew===0&&$fw===0,'create has no writes');re(fn()=>editorialCreate($db,$u,$p,rk(),$form),409);re(fn()=>editorialCreate($db,$u,$p,$request,array_replace($form,['release_id'=>$rel2])),409);re(fn()=>editorialRow($db,$u,$p2,$id),404);re(fn()=>editorialCms($db,$a,$p,$id,$engine),403);
 $get=fn($id)=>editorialRow($db,$u,$p,$id);$step=fn($id,$action='advance')=>editorialForum($db,$u,$p,$id,$action,$get($id)['forum_key'],$forum,$engine);
 re(fn()=>$step($id),409);rc(editorialCms($db,$u,$p,$id,$engine)['state']==='published'&&$ew===1,'CMS published');rc($get($id)['cms_url']==='https://cms.example.test/guide','CMS route persisted');rc(editorialCms($db,$u,$p,$id,$engine)['state']==='published'&&$ew===1,'CMS no repeat');
-rc(editorialCompareRoute($db,$u,$get($id),'book',null,$book)['equal'],'Book comparison');rc(editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'CMS comparison');$oldRow=$row;$row['data']['body']='later edit';$row['revision']++;rc(!editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'changed revision');re(fn()=>$step($id),409);rc($fw===0,'stale CMS blocks announcement');$row=$oldRow;rc($step($id)==='rejected'&&$fw===1,'Forum rejects after successful CMS');rc($get($id)['cms_url']==='https://cms.example.test/guide'&&$ew===1,'CMS persists after Forum failure');rc(editorialCompareRoute($db,$u,$get($id),'book',null,$book)['equal'],'Book comparison');rc(editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'CMS comparison');$oldRow=$row;$row['data']['body']='later edit';$row['revision']++;rc(!editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'changed revision');re(fn()=>$step($id),409);rc($fw===0,'stale CMS blocks announcement');$row=$oldRow;rc($step($id)==='rejected'&&$fw===1,'ordinary advance cannot retry rejected');$oldKey=$get($id)['forum_key'];$mode='ok';rc($step($id,'retry')==='linked'&&$fw===2&&$ew===1,'retry only Forum');re(fn()=>editorialForum($db,$u,$p,$id,'retry',$oldKey,$forum,$engine),409);rc($step($id)==='linked'&&$fw===2,'linked verification no POST');rc(count(query($db,'SELECT * FROM forum_operations WHERE topic_id=?',[editorialForumState($db,$get($id))['topic']['id']])->fetchAll())===2,'attempt history');rc(str_contains(array_values($remote)[0]['posts'][0]['body'],'https://workspace.example.test/?p=releases'),'backlink');
+// A stale CMS revision blocks the initial announcement while Forum is still ready.
+rc(editorialCompareRoute($db,$u,$get($id),'book',null,$book)['equal'],'Book comparison');
+rc(editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'CMS comparison');
+$oldRow=$row;$initialKey=$get($id)['forum_key'];
+$row['data']['body']='later edit';$row['revision']++;
+rc(!editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'changed revision');
+rc(editorialForumState($db,$get($id))['state']==='ready','Forum ready before stale announcement');
+re(fn()=>$step($id),409);
+$blocked=editorialForumState($db,$get($id));
+rc($fw===0&&$ew===1&&$blocked['state']==='ready'&&$blocked['topic']===null,'stale initial announcement creates no topic or POST');
+rc($get($id)['forum_key']===$initialKey,'blocked initial attempt preserves key');
+$row=$oldRow;
+// Fresh CMS permits exactly one POST, but a definitive Forum rejection is not retried automatically.
+rc($step($id)==='rejected'&&$fw===1,'Forum rejects after successful CMS');
+rc($get($id)['cms_url']==='https://cms.example.test/guide'&&$ew===1,'CMS persists after Forum failure');
+$rejected=editorialForumState($db,$get($id));$oldKey=$get($id)['forum_key'];$oldAttempt=(int)$get($id)['forum_attempt'];
+rc($rejected['state']==='rejected'&&$rejected['topic']['thread_id']===null,'definite rejection without thread');
+$topicId=$rejected['topic']['id'];
+$operations=fn()=> (int)query($db,'SELECT COUNT(*) FROM forum_operations WHERE topic_id=?',[$topicId])->fetchColumn();
+rc($operations()===1,'one rejected attempt');
+rc($step($id)==='rejected'&&$fw===1&&$operations()===1,'ordinary advance cannot retry rejected');
+// A changed revision after rejection blocks explicit retry, without rotating the key or reserving a new attempt.
+$row['data']['body']='edited after rejection';$row['revision']++;
+rc(!editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'changed revision after rejection');
+$mode='ok';
+rc($step($id)==='rejected'&&$fw===1&&$operations()===1,'stale CMS ordinary advance remains rejected');
+re(fn()=>$step($id,'retry'),409);
+rc($fw===1&&$ew===1&&$operations()===1&&editorialForumState($db,$get($id))['state']==='rejected','stale explicit retry does not send or reserve');
+rc($get($id)['forum_key']===$oldKey&&(int)$get($id)['forum_attempt']===$oldAttempt,'stale retry preserves key and attempt');
+$row=$oldRow;
+rc(editorialCompareRoute($db,$u,$get($id),'cms',null,null,$engine)['equal'],'fresh revision restored in fixture');
+rc($step($id,'retry')==='linked'&&$fw===2&&$ew===1,'explicit fresh retry only Forum');
+rc($get($id)['forum_key']!==$oldKey&&(int)$get($id)['forum_attempt']===$oldAttempt+1,'successful retry rotates key once');
+re(fn()=>editorialForum($db,$u,$p,$id,'retry',$oldKey,$forum,$engine),409);
+rc($step($id)==='linked'&&$fw===2,'linked verification no POST');
+rc($operations()===2&&editorialForumState($db,$get($id))['topic']['id']===$topicId,'two attempts on same topic');
+rc(str_contains(array_values($remote)[0]['posts'][0]['body'],'https://workspace.example.test/?p=releases'),'backlink');
 $pg=editorialPage($db,$u,$p,['id'=>$id],$forum,$book,$engine);rc($pg['verified']&&count($pg['events'])>=5,'history verified');rc(editorialCompareRoute($db,$u,$get($id),'forum',null,null,null,$forum)['equal'],'Forum exact comparison');bookToggle($db,$u,$p,$bs,false);re(fn()=>editorialPage($db,$u,$p,['id'=>$id],$forum,$book,$engine),403);rc(!editorialPage($db,$u,$p,[], $forum,$book,$engine)['runs'],'revoked Book hides routes');bookToggle($db,$u,$p,$bs,true);rc(editorialPage($db,$a,$p,['id'=>$id])['discussion']===null,'other manager cannot read discussion state');$permission=false;$denied=editorialPage($db,$u,$p,['id'=>$id],$forum,$book,$engine);rc(!$denied['verified']&&$denied['discussion']===null&&!$denied['forumAllowed']&&!array_filter($denied['events'],fn($e)=>$e['step']==='forum'),'revoked Forum ACL hides history');re(fn()=>$step($id),404);$permission=true;rc($step($id)==='linked','live ACL restored');
 // Lost Engine response: read-only reconciliation and pending moderation; no automatic replay.
 $row['revision']++;$row['status']='draft';$history[$row['revision']]=$row;$pub2=$prepare();$id2=editorialCreate($db,$u,$p,rk(),array_replace($form,['release_id'=>$rel2,'engine_publication_id'=>$pub2]));$lostEngine=true;rc(editorialCms($db,$u,$p,$id2,$engine)['state']==='uncertain','uncertain CMS');re(fn()=>$step($id2),409);$lostEngine=false;rc(editorialCms($db,$u,$p,$id2,$engine)['state']==='observed'&&$ew===2,'Engine read-only recovery');$mode='pending';rc($step($id2)==='pending','Forum moderation pending');rc($step($id2)==='pending'&&$fw===3,'pending only read');$submission['status']='approved';rc($step($id2)==='linked'&&$fw===3,'approved moderation confirmed');
