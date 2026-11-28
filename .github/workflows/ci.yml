@@ -6,6 +6,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         php: ['8.3', '8.4', '8.5']
     steps:
@@ -231,101 +232,6 @@ jobs:
           php-version: '8.4'
           extensions: pdo_sqlite, pdo_pgsql, curl, openssl
           coverage: none
-      - if: matrix.suite == 'tenant' || matrix.suite == 'permissions'
-        run: python3 tests/${{ matrix.suite }}_e2e.py --postgres
-      - if: matrix.suite == 'auth'
-        run: php tests/auth_db.php --postgres
-      - if: matrix.suite == 'auth_throttle'
-        run: php tests/auth_throttle_db.php --postgres
-      - if: matrix.suite == 'identity'
-        run: php tests/identity_db.php --postgres
-      - if: matrix.suite == 'auth_acceptance'
-        run: php tests/auth_acceptance_db.php --postgres
-      - if: matrix.suite == 'planning'
-        run: php tests/planning_db.php --postgres
-      - if: matrix.suite == 'workload'
-        run: php tests/workload_db.php --postgres
-      - if: matrix.suite == 'clients'
-        run: php tests/clients_db.php --postgres
-      - if: matrix.suite == 'oss'
-        run: php tests/oss_db.php --postgres
-      - if: matrix.suite == 'github'
-        run: php tests/github_db.php --postgres
-      - if: matrix.suite == 'team_lead'
-        run: php tests/team_lead_db.php --postgres
-      - if: matrix.suite == 'delivery'
-        run: php tests/delivery_db.php --postgres
-      - name: Release trace PostgreSQL transfer
-        if: matrix.suite == 'release_trace'
-        run: php tests/release_trace_db.php --postgres
-      - if: matrix.suite == 'project_release'
-        run: php tests/project_release_db.php --postgres
-      - if: matrix.suite == 'infra'
-        run: php tests/infra_db.php --postgres
-      - if: matrix.suite == 'deploy'
-        run: php tests/deploy_db.php --postgres
-
-      - if: matrix.suite == 'invoice'
-        run: php tests/invoice_db.php --postgres
-
-      - if: matrix.suite == 'accounting'
-        run: php tests/accounting_db.php --postgres
-      - if: matrix.suite == 'bank'
-        run: php tests/bank_db.php --postgres
-
-      - if: matrix.suite == 'economics'
-        run: php tests/economics_db.php --postgres
-      - if: matrix.suite == 'portfolio'
-        run: php tests/portfolio_db.php --postgres
-      - if: matrix.suite == 'financial_books'
-        run: php tests/financial_books_db.php --postgres
-      - if: matrix.suite == 'financial_books_native'
-        run: php tests/financial_books_db.php --native-postgres
-      - if: matrix.suite == 'freelance'
-        run: php tests/freelance_db.php --postgres
-      - if: matrix.suite == 'capacity'
-        run: php tests/capacity_db.php --postgres
-      - if: matrix.suite == 'capacity_native'
-        run: php tests/capacity_db.php --native-postgres
-      - if: matrix.suite == 'project_management'
-        run: php tests/project_management_db.php --postgres
-      - if: matrix.suite == 'tax'
-        run: php tests/tax_db.php --postgres
-
-      - if: matrix.suite == 'contracts'
-        run: php tests/contracts_db.php --postgres
-      - if: matrix.suite == 'preparation'
-        run: php tests/preparation_db.php --postgres
-      - if: matrix.suite == 'signing'
-        run: php tests/signing_db.php --postgres
-      - if: matrix.suite == 'retention'
-        run: php tests/retention_db.php --postgres
-      - if: matrix.suite == 'engine'
-        run: php tests/engine_db.php --postgres
-      - if: matrix.suite == 'book'
-        run: php tests/book_db.php --postgres
-      - if: matrix.suite == 'forum'
-        run: php tests/forum_db.php --postgres
-      - if: matrix.suite == 'editorial'
-        run: php tests/editorial_db.php --postgres
-      - if: matrix.suite == 'logs'
-        run: php tests/logs_db.php --postgres
-      - if: matrix.suite == 'bots'
-        run: php tests/bots_db.php --postgres
-      - if: matrix.suite == 'incidents'
-        run: php tests/incidents_db.php --postgres
-      - if: matrix.suite == 'service_ops'
-        run: php tests/service_ops_db.php --postgres
-      - if: matrix.suite == 'reliability'
-        run: php tests/reliability_db.php --postgres
-      - if: matrix.suite == 'assistant'
-        run: php tests/assistant_db.php --postgres
-      - if: matrix.suite == 'assistant_draft'
-        run: php tests/assistant_draft_db.php --postgres
-      - if: matrix.suite == 'assistant_ops'
-        run: php tests/assistant_ops_db.php --postgres
-      - if: matrix.suite == 'discovery'
-        run: php tests/discovery_db.php --postgres
       - if: matrix.suite == 'lite'
         uses: actions/checkout@v4
         with:
@@ -333,8 +239,22 @@ jobs:
           ref: c6a52cbbe4fe123dacdf19b1cfd4ed9b15e0a587
           path: .ci-lite
           persist-credentials: false
-      - if: matrix.suite == 'lite'
-        run: WORKSPACE_LITE_TEST_SOURCE="$GITHUB_WORKSPACE/.ci-lite" php tests/lite_db.php --postgres
+      - name: Run selected PostgreSQL suite
+        shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
+          WORKSPACE_LITE_TEST_SOURCE: ${{ github.workspace }}/.ci-lite
+        run: |
+          set -euo pipefail
+          case "$SUITE" in
+            tenant|permissions) python3 "tests/${SUITE}_e2e.py" --postgres ;;
+            capacity_native|financial_books_native) php "tests/${SUITE%_native}_db.php" --native-postgres ;;
+            *)
+              [[ "$SUITE" =~ ^[a-z_]+$ ]]
+              test -f "tests/${SUITE}_db.php"
+              php "tests/${SUITE}_db.php" --postgres
+              ;;
+          esac
   bots-compatibility:
     runs-on: ubuntu-latest
     env:
@@ -362,9 +282,13 @@ jobs:
 
   recovery-postgres:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['14', '16']
     services:
       db:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_DB: workspace_recovery_src
           POSTGRES_USER: workspace
@@ -415,28 +339,29 @@ jobs:
           "$bin/pg_isready" -q
           server_version=$("$bin/psql" -X -v ON_ERROR_STOP=1 -Atc 'SHOW server_version_num')
           [[ "$server_version" =~ ^[0-9]+$ ]]
-          (( server_version >= 160000 && server_version < 170000 ))
-      - run: python3 tests/recovery_pg.py '${{ job.services.db.id }}'
-      - name: Rehearse PostgreSQL upgrade from actual 1.8.5
+          expected=${{ matrix.postgres }}
+          (( server_version / 10000 == expected ))
+      - run: python3 tests/recovery_pg.py '${{ job.services.db.id }}' '${{ matrix.postgres }}'
+      - name: Rehearse PostgreSQL upgrade from actual 1.8.6
         shell: bash
         run: |
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.8.5' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.8.6' ]]; then
               previous="$commit"
               break
             fi
           done < <(git log --first-parent --format=%H HEAD)
           if [[ -z "$previous" ]]; then
-            echo 'Actual 1.8.5 predecessor missing from Git history; recovery gate blocked.' >&2
+            echo 'Actual 1.8.6 predecessor missing from Git history; recovery gate blocked.' >&2
             exit 1
           fi
           git merge-base --is-ancestor "$previous" HEAD
           mkdir -m 700 "$RUNNER_TEMP/previous-source"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous-source"
           python3 "$RUNNER_TEMP/previous-source/tools/release.py" build --output "$RUNNER_TEMP/previous-dist"
-          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.8.5.zip"
+          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.8.6.zip"
           WORKSPACE_UPDATE_TEST_PG=1 WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend pgsql
 
   release-rehearsal:
@@ -457,13 +382,13 @@ jobs:
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.8.5' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.8.6' ]]; then
               previous="$commit"
               break
             fi
           done < <(git log --first-parent --format=%H HEAD)
           if [[ -z "$previous" ]]; then
-            echo 'Actual 1.8.5 predecessor missing from Git history; release gate blocked.' >&2
+            echo 'Actual 1.8.6 predecessor missing from Git history; release gate blocked.' >&2
             exit 1
           fi
           # Use the last first-parent release ancestor, not an unrelated branch or a version-edited candidate.
@@ -471,7 +396,7 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/previous-source"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous-source"
           python3 "$RUNNER_TEMP/previous-source/tools/release.py" build --output "$RUNNER_TEMP/previous-dist"
-          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.8.5.zip"
+          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.8.6.zip"
           WORKSPACE_CANDIDATE_REQUIRE_NATIVE=1 python3 tests/candidate.py
           WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend sqlite
           python3 tests/production.py

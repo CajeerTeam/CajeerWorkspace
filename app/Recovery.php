@@ -39,8 +39,13 @@ function recoveryPgInspect(PDO $db): array {
     return atomic($db,function()use($db){
         validateLedger($db,SCHEMA_VERSION,migrationFiles($db));
         $tables=TRANSFER_TABLES+['schema_migrations'=>'version'];
-        $actual=$db->query("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")->fetchAll(PDO::FETCH_COLUMN);
-        $expected=array_keys($tables);sort($expected,SORT_STRING);sort($actual,SORT_STRING);if($actual!==$expected)throw new Problem('Неизвестный состав таблиц.',503);
+        validateTransferInventory($db);
+        // Keep the entire logical snapshot stable even against ordinary SQL writers
+        // that do not participate in the Workspace advisory lock. Offline operation
+        // is still mandatory for sequences, files and the subsequent pg_dump.
+        $relations=array_map(fn($name)=>'public."'.$name.'"',array_keys($tables));
+        $db->exec('LOCK TABLE '.implode(',',$relations).' IN SHARE MODE');
+        validateTransferInventory($db);
         if($db->query("SELECT 1 FROM pg_constraint WHERE connamespace='public'::regnamespace AND NOT convalidated LIMIT 1")->fetchColumn())throw new Problem('Непроверенные ограничения БД.',503);
         $digests=[];$objects=[];
         foreach($tables as $table=>$order){$h=hash_init('sha256');$n=0;foreach(transferRows($db,$table,$order) as $r){rowDigest($h,$r);++$n;if($table==='document_versions'&&$r['storage_state']==='object')$objects[]=['key'=>$r['object_key'],'size'=>(int)$r['original_size'],'sha256'=>$r['sha256']];if($table==='signing_archive'&&$r['storage_state']==='object')$objects[]=['key'=>$r['object_key'],'size'=>(int)$r['pdf_size'],'sha256'=>$r['pdf_sha256']];}$digests[$table]=['rows'=>$n,'sha256'=>hash_final($h)];}

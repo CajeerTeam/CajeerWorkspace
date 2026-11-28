@@ -225,7 +225,7 @@ Hooks в production остаются абсолютными каноническ
 На выделенном стенде с PHP PDO/cURL и подлинным полным предыдущим пакетом:
 
 ```sh
-export WORKSPACE_PREVIOUS_RELEASE=/secure/previous/CajeerWorkspace-1.8.5.zip
+export WORKSPACE_PREVIOUS_RELEASE=/secure/previous/CajeerWorkspace-1.8.6.zip
 python3 -B tests/update_schedule.py
 WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend sqlite
 ```

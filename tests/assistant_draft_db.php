@@ -3,9 +3,9 @@ declare(strict_types=1);
 namespace Workspace;
 require __DIR__.'/assistant_draft_unit.php';
 function cleanDraftTest(string $dir):void {foreach(new \FilesystemIterator($dir) as $f){if($f->isDir()&&!$f->isLink())cleanDraftTest($f->getPathname());else unlink($f->getPathname());}rmdir($dir);}
-$dir=sys_get_temp_dir().'/cw-draft-'.bin2hex(random_bytes(8));mkdir($dir,0700);putenv('WORKSPACE_DATA='.$dir);putenv('WORKSPACE_DB=sqlite');putenv('WORKSPACE_CONFIG='.$dir.'/connections.json');file_put_contents($dir.'/connections.json','{}');
+$dir=sys_get_temp_dir().'/cw-draft-'.bin2hex(random_bytes(8));mkdir($dir,0700);putenv('WORKSPACE_DATA='.$dir);putenv('WORKSPACE_DB='.(in_array('--postgres',$argv,true)?'pgsql':'sqlite'));putenv('WORKSPACE_CONFIG='.$dir.'/connections.json');file_put_contents($dir.'/connections.json','{}');
 try{
- if(in_array('--postgres',$argv,true)){$db=postgresConnect();migratePostgres($db,true);}else $db=database(true);
+ $db=database(true);
  addUser($db,'owner@example.test','Owner','owner','sample-password-only',true);addUser($db,'manager@example.test','Manager','manager','sample-password-only');
  $u=organizationUser($db,['id'=>1]);$mgr=organizationUser($db,['id'=>2]);$key=fn()=>bin2hex(random_bytes(16));$_SESSION=['mfa_at'=>time(),'staff_handle'=>str_repeat('a',64)];
  $p=createProject($db,$u,$key(),['title'=>'Client','kind'=>'client']);$other=createProject($db,$u,$key(),['title'=>'Private','kind'=>'client']);changeMembership($db,$u,'project',$p,2,true);
@@ -21,7 +21,15 @@ try{
  $result=aiDraftConfirm($db,$u,$p,$d,$cfg,$recheck);$new=planningTask($db,$u,$result['id']);dc($new['title']==='New task'&&(int)$new['assignee_id']===2&&(int)$new['priority']===2,'real task create');dd(fn()=>aiDraftConfirm($db,$u,$p,$d,$cfg,$recheck),409);dc((int)query($db,'SELECT COUNT(*) FROM tasks')->fetchColumn()===$count+1,'exactly once');
  // Savepoints must not commit a domain mutation if the outer confirmation fails.
  try{atomic($db,function()use($db,$u,$key,$p){createTask($db,$u,$key(),$p,['title'=>'Rollback','result_customer'=>'Customer','acceptance_criteria'=>'Criteria']);throw new Problem('abort',409);});}catch(Problem $e){dc($e->status===409,'outer rollback');}dc((int)query($db,'SELECT COUNT(*) FROM tasks')->fetchColumn()===$count+1,'domain rolled back');
- $d=aiDraftCreate($db,$u,$p,$form,$cfg,$recheck,$gen);query($db,'UPDATE tasks SET version=version+1 WHERE id=?',[$task]);dd(fn()=>aiDraftConfirm($db,$u,$p,$d,$cfg,$recheck),409);
+ $d=aiDraftCreate($db,$u,$p,$form,$cfg,$recheck,$gen);
+ dc((int)query($db,'SELECT attempts FROM login_attempts WHERE bucket=?',[hash('sha256','auth:ai.user:'.$u['id'])])->fetchColumn()===2,'second draft increments native user counter');
+ dc((int)query($db,'SELECT attempts FROM login_attempts WHERE bucket=?',[hash('sha256','auth:ai.installation')])->fetchColumn()===2,'second draft increments native installation counter');
+ $day=gmdate('Y-m-d');$org=(int)$u['organization_id'];
+ dc((int)query($db,'SELECT requests FROM ai_daily_usage WHERE organization_id=? AND day_on=?',[$org,$day])->fetchColumn()===2,'second draft increments organization quota');
+ $policyVersion=(int)query($db,'SELECT version FROM ai_org_policies WHERE organization_id=?',[$org])->fetchColumn();
+ dd(fn()=>aiReserve($db,$org,['version'=>$policyVersion,'quota'=>2]),429);
+ dc((int)query($db,'SELECT requests FROM ai_daily_usage WHERE organization_id=? AND day_on=?',[$org,$day])->fetchColumn()===2,'rejected quota does not increment');
+ query($db,'UPDATE tasks SET version=version+1 WHERE id=?',[$task]);dd(fn()=>aiDraftConfirm($db,$u,$p,$d,$cfg,$recheck),409);
  $mCheck=fn()=>organizationUser($db,$mgr);$d=aiDraftCreate($db,$mgr,$p,$form,$cfg,$mCheck,$gen);changeProjectRole($db,$u,$p,2,'viewer');dd(fn()=>aiDraftConfirm($db,$mgr,$p,$d,$cfg,$mCheck),403);changeProjectRole($db,$u,$p,2,'inherit');
  $party=clientCommand($db,$u,$key(),'client.party',['name'=>'PrivatePartyNeverSent']);$contact=clientCommand($db,$u,$key(),'client.contact',['party_id'=>$party,'name'=>'PrivateContactNeverSent','email'=>'client@example.test']);$order=clientCommand($db,$u,$key(),'client.request',['project_id'=>$p,'contact_id'=>$contact,'title'=>'Order','request_text'=>'PrivateRequestNeverSent']);clientCommand($db,$u,$key(),'client.offer',['order_id'=>$order,'scope'=>'PrivateScopeNeverSent','currency'=>'EUR']);$offer=(int)query($db,'SELECT id FROM client_offers WHERE order_id=?',[$order])->fetchColumn();clientCommand($db,$u,$key(),'client.stage',['order_id'=>$order,'offer_id'=>$offer,'version'=>1,'title'=>'Stage','scope'=>'OldScopeNeverSent','due_on'=>'2026-12-01','amount'=>'10']);$stage=(int)query($db,'SELECT id FROM client_stages WHERE offer_id=?',[$offer])->fetchColumn();
  $stageGen=function($payload,$key)use($stage){dc(!str_contains($payload['input'],'NeverSent')&&!str_contains($payload['input'],'client@example.test'),'no private estimate/contact data');return draftFixture('Revised stage','Proposed scope [S'.$stage.']',['S'.$stage]);};

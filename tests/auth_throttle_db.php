@@ -40,6 +40,8 @@ try {
     if ($pg) { $db=postgresConnect(); postgresEmpty($db); migratePostgres($db,true); }
     else $db=database(true);
     $bucket=hash('sha256','auth:ai-draft-test');
+    throttleReject(fn()=>authThrottle($db,'zero-limit',0));
+    throttleCheck(throttleRow($db,hash('sha256','auth:zero-limit'))===[],'zero limit must not create counter');
     authThrottle($db,'ai-draft-test',3); $first=throttleRow($db,$bucket);
     throttleCheck($first['attempts']===1,'first request');
     authThrottle($db,'ai-draft-test',3); $second=throttleRow($db,$bucket);

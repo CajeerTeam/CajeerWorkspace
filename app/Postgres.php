@@ -64,6 +64,19 @@ const TRANSFER_TABLES = [
     'contracts'=>'id','contract_revisions'=>'id','contract_attachments'=>'id','contract_obligations'=>'id','contract_authorities'=>'id','contract_activation_evidence'=>'revision_id','contract_controls'=>'task_id',
     'preparation_templates'=>'id','preparations'=>'id','preparation_revisions'=>'id','preparation_events'=>'id','signing_packages'=>'id','signing_archive'=>'package_id','signing_callbacks'=>'id','signing_receipts'=>'id','retention_policies'=>'id','retention_documents'=>'document_id','retention_holds'=>'id','retention_links'=>'id','retention_deliveries'=>'id','engine_sites'=>'id','engine_publications'=>'id','book_sources'=>'id','book_editions'=>'id','book_reviews'=>'id','book_release_links'=>'id','forum_sources'=>'id','forum_topics'=>'id','forum_operations'=>'id','lite_sites'=>'id','lite_jobs'=>'id','editorial_releases'=>'id','editorial_events'=>'id','logs_bindings'=>'project_id','logs_outbox'=>'id','bots_bindings'=>'project_id','bots_messages'=>'id','bots_events'=>'id','incident_policies'=>'project_id','incidents'=>'id','incident_signals'=>'id','incident_events'=>'id','ops_services'=>'id','ops_service_incidents'=>'service_id,incident_id','ops_support'=>'id','bots_support_links'=>'message_id','bots_feedback'=>'support_id','ops_followups'=>'incident_id,task_id','reminder_subscriptions'=>'id','reminder_reads'=>'id','integration_rates'=>'provider','integration_jobs'=>'id','integration_failures'=>'id','integration_journal'=>'id'
 ];
+// Reject unexpected tables rather than silently dropping their rows during import.
+function validateTransferInventory(PDO $db): void {
+    $expected=array_keys(TRANSFER_TABLES+['schema_migrations'=>'version']);
+    $sql=isPostgres($db)?"SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public'":"SELECT name FROM main.sqlite_master WHERE type='table' AND substr(name,1,7)<>'sqlite_'";
+    $actual=$db->query($sql)->fetchAll(PDO::FETCH_COLUMN);
+    sort($expected,SORT_STRING); sort($actual,SORT_STRING);
+    if ($actual!==$expected) throw new Problem('Неизвестный состав таблиц переноса.',503);
+}
+function transferTableDigest(PDO $db,string $table,string $order): array {
+    $hash=hash_init('sha256'); $count=0;
+    foreach (transferRows($db,$table,$order) as $row) { rowDigest($hash,$row); ++$count; }
+    return ['rows'=>$count,'sha256'=>hash_final($hash)];
+}
 // Only the fixed transfer inventory (and the recovery migration ledger) may be read.
 // PostgreSQL's catalog marks collatable types via attcollation; column names alone
 // cannot distinguish e.g. github_deliveries.delivery_id from client_stage_hours.delivery_id.
@@ -120,9 +133,9 @@ function rowDigest($hash,array $row): void {
 }
 function transferSqlite(PDO $source,PDO $target): array {
     if (isPostgres($source) || !isPostgres($target) || schemaVersion($source)!==SCHEMA_VERSION) throw new Problem('Сначала обновите SQLite до актуальной схемы Workspace.');
-    validateLedger($source,SCHEMA_VERSION,migrationFiles($source)); checkedDatabase($source);
+    validateLedger($source,SCHEMA_VERSION,migrationFiles($source)); checkedDatabase($source); validateTransferInventory($source); recoveryScopeCheck($source);
     return atomic($target,function() use($source,$target) {
-        installPostgres($target);
+        installPostgres($target); validateTransferInventory($target);
         // Fresh install seeds the first organization only. The source owns the exact records.
         $target->exec('DELETE FROM organizations');
         $report=[];
@@ -134,13 +147,24 @@ function transferSqlite(PDO $source,PDO $target): array {
                 if ($table==='document_versions') { $placeholders[array_search('bytes',$columns,true)]="decode(?,'hex')"; $row['bytes']=bin2hex($row['bytes']); }
                 query($target,"INSERT INTO $table(".implode(',',$columns).') VALUES('.implode(',',$placeholders).')',array_values($row));
             }
-            $expected=hash_final($hash); $actual=hash_init('sha256'); $n=0;
-            foreach (transferRows($target,$table,$order) as $row) { rowDigest($actual,$row); $n++; }
-            if ($count!==$n || !hash_equals($expected,hash_final($actual))) throw new Problem('Данные не совпали: '.$table,503);
-            $report[$table]=['rows'=>$count,'sha256'=>$expected];
-            if ($order==='id') $target->exec("SELECT setval(pg_get_serial_sequence('$table','id'),COALESCE(MAX(id),1),MAX(id) IS NOT NULL) FROM $table");
+            $report[$table]=['rows'=>$count,'sha256'=>hash_final($hash)];
         }
+        // Validate the completed graph, including deferred foreign keys, before publishing.
         $target->exec('SET CONSTRAINTS ALL IMMEDIATE');
+        recoveryScopeCheck($target);
+        foreach (TRANSFER_TABLES as $table=>$order) {
+            $actual=transferTableDigest($target,$table,$order); $expected=$report[$table];
+            if ($actual['rows']!==$expected['rows'] || !hash_equals($expected['sha256'],$actual['sha256'])) throw new Problem('Данные не совпали: '.$table,503);
+            if ($order==='id') {
+                // SQLite INTEGER PRIMARY KEY has no AUTOINCREMENT in schema 51.
+                // Reset to the greatest surviving positive ID, or to the unused start.
+                $sequence=query($target,"SELECT pg_get_serial_sequence(?, 'id')",['public.'.$table])->fetchColumn();
+                if (!is_string($sequence)||$sequence==='') throw new Problem('Нет последовательности ID: '.$table,503);
+                $max=(int)$target->query('SELECT COALESCE(MAX(id),0) FROM public."'.$table.'"')->fetchColumn();
+                if ($max===PHP_INT_MAX) throw new Problem('Исчерпана последовательность ID: '.$table,503);
+                query($target,'SELECT setval(CAST(? AS regclass),CAST(? AS bigint),CAST(? AS boolean))',[$sequence,max(1,$max),$max>0?'true':'false'])->fetchColumn();
+            }
+        }
         return $report;
     });
 }

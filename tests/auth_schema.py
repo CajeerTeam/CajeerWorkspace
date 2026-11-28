@@ -1,5 +1,6 @@
 """SQLite 006 acceptance, preservation and guest ownership constraints."""
 import hashlib
+import re
 import sqlite3
 import unittest
 from pathlib import Path
@@ -50,4 +51,18 @@ class AuthSchema(unittest.TestCase):
     def test_logout_replay_key(self):
         self.db.execute("INSERT INTO oidc_logout_events VALUES(?,'issuer','sub',NULL,1)",('b'*64,))
         with self.assertRaises(sqlite3.IntegrityError): self.db.execute("INSERT INTO oidc_logout_events VALUES(?,'issuer','sub',NULL,1)",('b'*64,))
+class CounterSQL(unittest.TestCase):
+    def test_native_sqlite_counter_limits(self):
+        # Execute the actual PHP SQL, not a second hand-written equivalent.
+        text=(ROOT/'app/Core.php').read_text()
+        stmt=re.search(r"\$changed=query\(\$db,'(INSERT INTO login_attempts[\s\S]+?)',\[\$key,\$now,\$limit\]\)",text).group(1)
+        with sqlite3.connect(':memory:') as db:
+            db.executescript((ROOT/'database/001.sql').read_text())
+            for i in range(12):
+                self.assertEqual(db.execute(stmt,('key','100','8')).rowcount,int(i<8))
+            self.assertEqual(db.execute('SELECT started,attempts FROM login_attempts').fetchone(),(100,8))
+            db.execute('DELETE FROM login_attempts WHERE started<=?',('100',))
+            self.assertEqual(db.execute(stmt,('key','701','8')).rowcount,1)
+            self.assertEqual(db.execute('SELECT started,attempts FROM login_attempts').fetchone(),(701,1))
+
 if __name__=='__main__': unittest.main(verbosity=2)

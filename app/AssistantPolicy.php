@@ -40,8 +40,9 @@ function aiKindAllowed(PDO $db,array $u,int $p,string $kind): bool {
 function aiReserve(PDO $db,int $org,array $policy): void {
     atomic($db,function()use($db,$org,$policy){$day=gmdate('Y-m-d');query($db,'DELETE FROM ai_daily_usage WHERE day_on<?',[gmdate('Y-m-d',time()-86400)]);
         $v=query($db,'SELECT version FROM ai_org_policies WHERE organization_id=?',[$org])->fetchColumn();if((int)$v!==$policy['version'])throw new Problem('Политика AI изменилась.',409);
-        $used=(int)query($db,'SELECT requests FROM ai_daily_usage WHERE organization_id=? AND day_on=?',[$org,$day])->fetchColumn();if($used>=$policy['quota'])throw new Problem('Дневная квота AI организации исчерпана.',429);
-        query($db,'INSERT INTO ai_daily_usage(organization_id,day_on,requests) VALUES(?,?,1) ON CONFLICT(organization_id,day_on) DO UPDATE SET requests=ai_daily_usage.requests+1',[$org,$day]);
+        if ($policy['quota']<1 || query($db,'INSERT INTO ai_daily_usage(organization_id,day_on,requests) VALUES(?,?,1)
+            ON CONFLICT(organization_id,day_on) DO UPDATE SET requests=ai_daily_usage.requests+1
+            WHERE ai_daily_usage.requests<?',[$org,$day,$policy['quota']])->rowCount()!==1) throw new Problem('Дневная квота AI организации исчерпана.',429);
     });
 }
 function aiPurge(PDO $db): int {aiOpsPurge($db);return query($db,'DELETE FROM ai_history WHERE expires_at<=?',[time()])->rowCount();}

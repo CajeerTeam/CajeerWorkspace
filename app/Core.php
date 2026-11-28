@@ -8,7 +8,7 @@ use RuntimeException;
 use Throwable;
 
 const ROOT = __DIR__ . '/..';
-const VERSION = '1.8.6';
+const VERSION = '1.8.7';
 const SCHEMA_VERSION = 51;
 const ROLES = ['owner'=>'Владелец', 'manager'=>'Менеджер команды', 'developer'=>'Разработчик', 'accountant'=>'Бухгалтер', 'legal'=>'Юрист', 'viewer'=>'Наблюдатель'];
 const PROJECT_KINDS = ['internal'=>'Внутренний', 'client'=>'Клиентский', 'oss'=>'Open source'];
@@ -225,24 +225,33 @@ function addUser(PDO $db, string $email, string $name, string $role, string $pas
     });
 }
 
+// Caller holds the transaction. The conditional UPSERT enforces the limit in
+// the database, including on native PostgreSQL, without a read/modify/write race.
+function reserveLoginAttempt(PDO $db,string $key,int $now,int $limit,string $message): int {
+    if ($limit<1) throw new Problem($message,429);
+    $changed=query($db,'INSERT INTO login_attempts(bucket,started,attempts) VALUES(?,?,1)
+        ON CONFLICT(bucket) DO UPDATE SET attempts=login_attempts.attempts+1
+        WHERE login_attempts.attempts<?',[$key,$now,$limit])->rowCount();
+    if ($changed!==1) throw new Problem($message,429);
+    return (int)query($db,'SELECT started FROM login_attempts WHERE bucket=?',[$key])->fetchColumn();
+}
+
 function authenticate(PDO $db, string $email, string $password, string $peer): ?array {
     $email = strtolower(trim($email));
     $keys = [hash('sha256','email:'.$email)=>10, hash('sha256','ip:'.$peer)=>80];
-    $now = time();
-    atomic($db, static function () use ($db,$keys,$now) {
+    $windows=atomic($db, static function () use ($db,$keys) {
+        $now=time(); $windows=[];
         query($db,'DELETE FROM login_attempts WHERE started<=?', [$now-600]);
-        foreach ($keys as $key=>$limit) {
-            $count = query($db,'SELECT attempts FROM login_attempts WHERE bucket=?',[$key])->fetchColumn();
-            if ((int)$count >= $limit) throw new Problem('Слишком много попыток входа. Повторите через 10 минут.', 429);
-            query($db,'INSERT INTO login_attempts(bucket,started,attempts) VALUES(?,?,1) ON CONFLICT(bucket) DO UPDATE SET attempts=login_attempts.attempts+1',[$key,$now]);
-        }
+        foreach ($keys as $key=>$limit) $windows[$key]=reserveLoginAttempt($db,$key,$now,$limit,'Слишком много попыток входа. Повторите через 10 минут.');
+        return $windows;
     });
     $user = query($db,'SELECT * FROM users WHERE LOWER(email)=? AND enabled=1',[$email])->fetch();
     // Valid fixed hash gives an unknown email the same password verification path.
     $dummy = '$2y$12$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.';
     if (strlen($password) > 72 || str_contains($password, "\0") || !password_verify($password, $user['password_hash'] ?? $dummy) || !$user) return null;
-    atomic($db, static function () use ($db,$keys) {
-        foreach ($keys as $key=>$limit) query($db,'UPDATE login_attempts SET attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END WHERE bucket=?',[$key]);
+    atomic($db, static function () use ($db,$windows) {
+        // A slow password check must not refund an attempt in a newer window.
+        foreach ($windows as $key=>$started) query($db,'UPDATE login_attempts SET attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END WHERE bucket=? AND started=?',[$key,$started]);
     });
     return $user;
 }
