@@ -197,3 +197,40 @@ textarea {font:inherit;min-width:0;width:100%;padding:8px 10px;border:1px solid 
 
 /* Engine revision snapshot: CSP-compatible, escaped plain text. */
 .engine-preview { white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;font-family:ui-monospace,monospace;font-size:13px; }
+
+/* 1.9: six primary destinations, native disclosure controls, no JS required. */
+.workspace-nav { gap: 4px; }
+.sidebar .brand { margin-bottom: 20px; }
+.nav-group { min-width: 0; }
+.nav-group > summary { color: #e0eee2; padding: 9px 13px; font-weight: 580; border-radius: 5px; }
+.nav-group > summary:hover, .nav-group[open] > summary { background: #223d33; }
+.nav-links { display: flex; flex-direction: column; padding: 3px 0 6px 12px; }
+.nav-links a { overflow-wrap: anywhere; }
+.profile > summary { color: #e0eee2; font-size: 13px; overflow-wrap: anywhere; }
+.profile label { color: #e0eee2; }
+.profile form { margin-top: 8px; }
+.today-top, .today-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 10px 0 14px; }
+.today-mode { display: flex; align-items: end; gap: 8px; }
+.today-focus { background: #e8f2e1; border: 1px solid #bdd3b6; padding: 12px; border-radius: 12px; }
+.today-focus h2 { margin: 0 0 8px; }
+.today-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px; padding: 12px; }
+.today-card { background: white; border: 1px solid var(--line); padding: 12px; border-radius: 8px; min-width: 0; overflow-wrap: anywhere; }
+.today-card dl { display: grid; gap: 7px; margin: 8px 0; }
+.today-card dt { color: var(--mute); font-size: 12px; }
+.today-card dd { margin: 0; font-size: 14px; }
+.today-overdue { color: #87351d; font-weight: 650; }
+.today-open { font-size: 13px; }
+.today-section-directory { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 10px; padding: 14px; }
+@media (max-width: 700px) {
+  .sidebar .brand { margin: 0 0 5px; }
+  .workspace-nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 2px; }
+  .workspace-nav > a, .nav-group > summary { font-size: 13px; padding: 5px 6px; }
+  .nav-group[open] { grid-column: 1/-1; }
+  .nav-group .nav-links { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sidebar .profile { position: static; margin: 3px 0 0; padding: 3px 0 0; }
+  .profile > summary { font-size: 12px; }
+  .main { padding-top: 12px; }
+  .crumb { margin: 0 0 6px; }
+  .today-top { align-items: center; margin: 4px 0 10px; }
+  .today-card dl { gap: 4px; }
+}

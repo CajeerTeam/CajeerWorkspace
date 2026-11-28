@@ -30,6 +30,15 @@ def run(tmp):
         body=dev.call(p+'&'+urlencode({'view':'backlog','q':'ЁЛКА','blocked':'late','assignee':2}))[1]
         expect(b'Deliver' in body and b'Build' not in body and 'Просроченная блокировка'.encode() in body,'filtered backlog')
         expect('Просроченная блокировка'.encode() in dev.call('?p=overview')[1],'overview blocker')
+        status, today, _, _=dev.call('?p=overview')
+        expect(status==200 and 'Следующий участник'.encode() in today and b'p=task&amp;id=1' in today,'today source and next actor')
+        expect(dev.call('?p=overview&mode=company')[0]==422,'mode is not a permission grant')
+        expect(owner.call('?p=overview&mode=freelancer')[0]==200,'owner can select freelance mode')
+        expect(owner.call('?p=overview&mode=developer')[0]==200,'owner can select developer mode')
+        expect(owner.call('?p=overview&mode=team')[0]==200,'owner can select team mode')
+        expect(b'p=invoices' in owner.call('?p=search&'+urlencode({'q':'СЧЕТА'}))[1],'owner section search')
+        expect(b'p=invoices' not in dev.call('?p=search&'+urlencode({'q':'СЧЕТА'}))[1],'developer section search excludes finance')
+        expect(b'p=lead&amp;project=1' in dev.call('?p=search&'+urlencode({'q':'Review','project':1}))[1],'project section search')
         expect(b'Check 100%' in viewer.call('?p=task&id=2')[1],'viewer can read criteria')
         forged=fields(owner.call('?p=task&id=2')[1],'task.edit')|{'title':'Forged',**base}
         forged['csrf']=fields(viewer.call('?p=overview')[1],'logout')['csrf']
@@ -44,6 +53,7 @@ def run(tmp):
         expect(b'p=task&amp;id=3' not in dev.call('?p=search&q=PRIVATEPLANNING')[1],'private task search denied')
         expect(owner.post(p,'project.remove',member_id=2)[0]==200,'membership revoked')
         expect(dev.call('?p=task&id=2')[0]==404,'task denied on active session after revoke')
+        expect(b'Deliver' not in dev.call('?p=overview')[1],'today queue excludes revoked project')
 
 if __name__=='__main__':
     with TemporaryDirectory(prefix='cws-planning-e2e-') as tmp: run(Path(tmp))
