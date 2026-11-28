@@ -15,10 +15,10 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
-    'topology': ['full_cycle_unit.php', 'pilot_db.php', 'auth_db.php', 'auth_security.php', 'tenant_e2e.py', 'permissions_e2e.py'],
+    'topology': ['full_cycle_unit.php', 'pilot_db.php', 'auth_db.php', 'auth_security.php', 'auth_policy.php', 'auth_policy_e2e.py', 'identity_db.php', 'identity_e2e.py', 'auth_acceptance.php', 'auth_acceptance_db.php', 'auth_throttle_db.php', 'auth_e2e.py', 'tenant_e2e.py', 'permissions_e2e.py'],
     'client': ['clients_e2e.py', 'clients_db.php', 'workload_db.php', 'project_management_db.php', 'freelance_db.php', 'preparation_db.php', 'invoice_db.php', 'bank_db.php'],
-    'product': ['github_db.php', 'project_release_db.php', 'deploy_db.php', 'infra_db.php', 'logs_db.php', 'reliability_db.php', 'delivery_db.php', 'team_lead_db.php', 'service_ops_db.php', 'release_trace_db.php'],
-    'oss': ['oss_e2e.py', 'book_db.php', 'engine_db.php', 'lite_db.php', 'editorial_db.php', 'forum_db.php', 'bots_db.php'],
+    'product': ['github_db.php', 'project_release_db.php', 'deploy_db.php', 'infra_db.php', 'logs_db.php', 'reliability_db.php', 'delivery_db.php', 'team_lead_db.php', 'capacity_db.php', 'portfolio_db.php', 'service_ops_db.php', 'release_trace_db.php'],
+    'oss': ['oss_e2e.py', 'book_db.php', 'engine_db.php', 'lite_db.php', 'editorial_capabilities_unit.php', 'editorial_db.php', 'forum_db.php', 'bots_db.php'],
     'legal_finance': ['contracts_db.php', 'signing_db.php', 'retention_db.php', 'accounting_db.php', 'financial_books_db.php', 'tax_db.php'],
     'assistant': ['assistant_db.php', 'assistant_draft_db.php', 'assistant_ops_db.php'],
     'recovery': ['recovery.py', 'recovery_db.php', 'candidate.py', 'update_install.py', 'update_schedule.py'],
@@ -30,6 +30,20 @@ def test_command(name, source, php):
     if name=='update_install.py':
         command.extend(['--backend','sqlite'])
     return command
+
+
+def result_status(returncode, output):
+    if returncode: return 'failed'
+    if re.search(rb'(?im)\bskipped[= ]+[1-9]\d*|^\s*SKIP(?:PED)?(?:\s|:|$)',output): return 'skipped'
+    return 'passed'
+
+
+def summarize(groups, results):
+    complete=set(groups)==set(GROUPS)
+    ok=bool(groups) and set(results)==set(groups) and all(
+        [r['test'] for r in results[g]]==GROUPS[g] and all(r['status']=='passed' for r in results[g]) for g in groups)
+    return {'scope':'full' if complete else 'selected', 'full_regression_passed':complete and ok,
+            'status':('passed' if complete else 'selected_passed') if ok else 'incomplete'}
 
 
 def run(groups, php, lite_source=None, timeout=180, previous=None):
@@ -86,8 +100,7 @@ def run(groups, php, lite_source=None, timeout=180, previous=None):
                     cmd = test_command(name,source,php)
                     try:
                         proc = subprocess.run(cmd, cwd=sandbox, env=env, capture_output=True, timeout=timeout)
-                        skipped=bool(re.search(rb'\bskipped[= ]+[1-9]\d*',proc.stderr+proc.stdout,re.I))
-                        row.update(exit_code=proc.returncode, status='failed' if proc.returncode else ('skipped' if skipped else 'passed'))
+                        row.update(exit_code=proc.returncode, status=result_status(proc.returncode,proc.stderr+proc.stdout))
                         # No arbitrary test output in exported evidence (could contain credentials).
                     except subprocess.TimeoutExpired:
                         row['status'] = 'timeout'
@@ -96,8 +109,7 @@ def run(groups, php, lite_source=None, timeout=180, previous=None):
                 row['duration_ms'] = round((time.monotonic() - started) * 1000)
                 rows.append(row)
             results[group] = rows
-    ok = all(r['status'] == 'passed' for rows in results.values() for r in rows)
-    return {'runtime_ready': True, 'groups': results, 'status': 'passed' if ok else 'incomplete'}
+    return {'runtime_ready': True, 'groups': results, **summarize(groups,results)}
 
 
 def main():
@@ -111,7 +123,7 @@ def main():
         parser.error('timeout must be 10–1800 seconds')
     php = shutil.which(os.environ.get('PHP_BIN', 'php'))
     report = {'version': (ROOT / 'VERSION').read_text().strip(), 'mode': 'isolated_regression',
-              'live_acceptance': False, 'backend': 'sqlite', 'postgres_acceptance': 'separate_required', 'generated_at': datetime.now(timezone.utc).isoformat()}
+              'live_acceptance': False, 'full_regression_passed': False, 'scope': 'selected' if args.group and set(args.group)!=set(GROUPS) else 'full', 'backend': 'sqlite', 'postgres_acceptance': 'separate_required', 'generated_at': datetime.now(timezone.utc).isoformat()}
     if not php:
         report.update(runtime_ready=False, groups={}, status='blocked_runtime')
     else:
@@ -120,7 +132,7 @@ def main():
         except (OSError, ValueError, subprocess.TimeoutExpired):
             report.update(runtime_ready=False, groups={}, status='blocked_environment')
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0 if report['status'] == 'passed' else 1
+    return 0 if report['status'] in ('passed','selected_passed') else 1
 
 
 if __name__ == '__main__':

@@ -45,7 +45,7 @@ php bin/workspace pilot:probe OWNER_ID > /secure/evidence/readiness.json
 ```sh
 php tests/full_cycle_unit.php
 php tests/pilot_db.php
-python3 tools/pilot.py --previous /secure/previous/CajeerWorkspace-1.7.2.zip --lite-source /secure/lite-source
+python3 tools/pilot.py --previous /secure/previous/CajeerWorkspace-1.8.8.zip --lite-source /secure/lite-source
 ```
 
 Предыдущий пакет должен быть полным проверенным архивом, не патчем. Регрессия не использует реальные секреты, не заявляет live acceptance. Пропущенный тест не считается успешным. Для production обязательны CI обеих СУБД, отдельно живой стенд и подписанный допуск. Не переносите результаты между разными установками и backend.

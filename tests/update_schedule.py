@@ -87,6 +87,16 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(s.approval(self.c,{**self.i,'package_sha256':'e'*64},s.now()))
         self.c['role']='follower';self.calls.clear();self.phases.clear();self.assertEqual(self.run_tick(),'updated');self.assertEqual(self.phases,['install','finish'])
         s.revoke(self.c,self.i);self.assertFalse(s.approval(self.c,self.i,s.now()))
+    def test_changed_pilot_evidence_revokes_existing_approval(self):
+        self.start_patches();self.assertEqual(self.run_tick(),'pilot_healthy')
+        j={'phase':'completed','id':self.tx,'metadata_sha256':self.i['metadata_sha256'],'package_sha256':self.i['package_sha256'],'target':self.i['version']}
+        with patch.object(s,'active_journal',return_value=j),patch.object(s.ui,'current',return_value=self.i['version']):
+            self.assertEqual(s.approve(self.state,self.st,self.c,self.key)['status'],'pilot_approved')
+        self.assertTrue(s.approval(self.c,self.i,s.now()))
+        with patch.object(s,'active_journal',return_value={**j,'id':'f'*32}):
+            self.assertEqual(s.approve(self.state,self.st,self.c,self.key)['status'],'pilot_failed')
+        self.assertFalse(s.approval(self.c,self.i,s.now()));self.assertTrue(self.st['paused']);self.assertIsNone(self.st['healthy'])
+        self.assertTrue(s.load(self.state)['paused'])
     def test_failure_after_finish_quiesces_no_rollback(self):
         self.start_patches()
         def fail(c,n,i,env=None):
@@ -132,5 +142,17 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertIn('InstallTests.test_scheduler_uses_real_installer',sqlite)
         self.assertEqual(pilot.test_command('update_install.py',ROOT/'tests/update_install.py','php'),[sys.executable,str(ROOT/'tests/update_install.py'),'--backend','sqlite'])
         self.assertIn('update_schedule.py',pilot.GROUPS['recovery'])
+    def test_pilot_report_cannot_hide_missing_or_skipped_tests(self):
+        import pilot
+        groups=list(pilot.GROUPS)
+        rows={g:[{'test':n,'status':'passed'} for n in pilot.GROUPS[g]] for g in groups}
+        self.assertTrue(pilot.summarize(groups,rows)['full_regression_passed'])
+        self.assertEqual(pilot.summarize(['topology'],{'topology':rows['topology']})['status'],'selected_passed')
+        self.assertFalse(pilot.summarize(['topology'],{'topology':rows['topology']})['full_regression_passed'])
+        rows['recovery'].pop();self.assertEqual(pilot.summarize(groups,rows)['status'],'incomplete')
+        self.assertEqual(pilot.result_status(0,b'OK (skipped=1)'),'skipped')
+        self.assertEqual(pilot.result_status(0,b'SKIP: unavailable'),'skipped')
+        self.assertEqual(pilot.result_status(1,b'OK'),'failed')
+        self.assertEqual(pilot.result_status(0,b'OK'),'passed')
 
 if __name__=='__main__':unittest.main()

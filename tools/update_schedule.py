@@ -220,10 +220,16 @@ def run(state,s,c,lockfd,token):
 
 def approve(state,s,c,private):
     require(c['role']=='pilot' and s['enabled'] and not s['paused'] and not s['pending'] and s['healthy'],'No healthy pilot to approve')
-    h=s['healthy'];i=h['release'];j=active_journal(state)
-    require(j and j['phase']=='completed' and j['id']==h['transaction'] and j['metadata_sha256']==i['metadata_sha256'] and j['package_sha256']==i['package_sha256'] and j['target']==i['version'] and ui.current(Path(c['root']))==i['version'],'Pilot installation evidence changed')
-    require(dt.timedelta(0)<=now()-dt.datetime.fromisoformat(h['at'])<=dt.timedelta(days=7),'Pilot evidence expired')
-    require(os.environ.get('WORKSPACE_UPDATE_KEY_SHA256')==i['release_key_sha256'],'Release trust changed')
+    h=s['healthy'];i=h['release']
+    try:
+        j=active_journal(state)
+        require(j and j['phase']=='completed' and j['id']==h['transaction'] and j['metadata_sha256']==i['metadata_sha256'] and j['package_sha256']==i['package_sha256'] and j['target']==i['version'] and ui.current(Path(c['root']))==i['version'],'Pilot installation evidence changed')
+        require(dt.timedelta(0)<=now()-dt.datetime.fromisoformat(h['at'])<=dt.timedelta(days=7),'Pilot evidence expired')
+        require(os.environ.get('WORKSPACE_UPDATE_KEY_SHA256')==i['release_key_sha256'],'Release trust changed')
+    except (OSError,ValueError,KeyError,TypeError):
+        revoke(c,i)
+        s['paused']=True; s['healthy']=None; save(state,s,c)
+        return event(state,s,c,'pilot_failed',i['version'])
     try: hook(c,'health',i,dict(os.environ))
     except (OSError,ValueError,subprocess.SubprocessError):
         s['paused']=True;s['pending']={**i,'stage':'pilot_recheck'};save(state,s,c)

@@ -38,7 +38,10 @@ function observeAuthRequest(PDO $db,?array $user,string $page): void {
     $mode=installationAuthPolicy(); $now=time();
     try { atomic($db,function() use($db,$user,$scenario,$handle,$config,$principal,$org,$mode,$now,$kind) {
         if ($user && (!staffSessionValid($db,$user) || !organizationAuthAllowed($db,$org,$kind,$principal))) return;
-        if ($kind==='oidc' && !query($db,'SELECT 1 FROM oidc_sessions WHERE handle=? AND revoked_at IS NULL AND expires_at>? AND issuer=?',[$handle,$now,ID_ISSUER])->fetchColumn()) return;
+        if ($kind==='oidc') {
+            $principalColumn=$user?'user_id':'guest_id';
+            if (!query($db,"SELECT 1 FROM oidc_sessions WHERE handle=? AND $principalColumn=? AND revoked_at IS NULL AND expires_at>? AND issuer=?",[$handle,$principal,$now,ID_ISSUER])->fetchColumn()) return;
+        }
         if (!$user && !activeGuest($db,$principal)) return;
         authEvidenceInsert($db,$scenario,$handle,$config,$principal,$org,$mode,$now);
     }); } catch (\Throwable) { error_log('CajeerWorkspace authentication evidence write failed'); return; }
@@ -70,10 +73,15 @@ function authEvidenceSummary(array $rows,int $now): array {
         if ($last[$scenario]===null||$at>$last[$scenario]) $last[$scenario]=$at;
         if ($at>=$now-AUTH_ACCEPTANCE_WINDOW) $recent[$scenario][$r['session_hash']]=$r;
     }
+    // A terminal event is evidence only for the same principal, organization and observed session.
+    $matches=static fn(array $start,?array $end):bool => $end!==null
+        && (int)$start['principal_id']===(int)$end['principal_id']
+        && (int)$start['organization_id']===(int)$end['organization_id']
+        && (int)$end['occurred_at']>=(int)$start['occurred_at'];
     $staff=[];
     foreach ($recent['staff_login']??[] as $handle=>$r) {
         $end=$recent['staff_logout'][$handle]??null;
-        if ($end && (int)$end['occurred_at']>=(int)$r['occurred_at']) $staff[]=$r;
+        if ($matches($r,$end)) $staff[]=$r;
     }
     $pair=false; $first=$staff[0]??null; $differentUser=false; $differentOrg=false;
     foreach ($staff as $r) {
@@ -85,9 +93,15 @@ function authEvidenceSummary(array $rows,int $now): array {
     $guest=false;
     foreach ($recent['guest_invite']??[] as $handle=>$r) {
         $end=$recent['guest_logout'][$handle]??null;
-        if ($end && (int)$end['occurred_at']>=(int)$r['occurred_at']) { $guest=true; break; }
+        if ($matches($r,$end)) { $guest=true; break; }
     }
-    $checks=['two_staff_distinct_organizations_login_logout'=>$pair,'invited_guest_login_logout'=>$guest,'emergency_owner_totp'=>!empty($recent['emergency_login']),'signed_backchannel_revoked_observed_session'=>!empty($recent['staff_backchannel'])||!empty($recent['guest_backchannel'])];
+    $backchannel=false;
+    foreach (['staff_login'=>'staff_backchannel','guest_invite'=>'guest_backchannel','guest_login'=>'guest_backchannel'] as $login=>$logout) {
+        foreach ($recent[$login]??[] as $handle=>$r) {
+            if ($matches($r,$recent[$logout][$handle]??null)) { $backchannel=true; break 2; }
+        }
+    }
+    $checks=['two_staff_distinct_organizations_login_logout'=>$pair,'invited_guest_login_logout'=>$guest,'emergency_owner_totp'=>!empty($recent['emergency_login']),'signed_backchannel_revoked_observed_session'=>$backchannel];
     return ['status'=>'available','last_success_utc'=>array_map(fn($v)=>$v===null?null:gmdate('Y-m-d\TH:i:s\Z',$v),$last),'window_seconds'=>AUTH_ACCEPTANCE_WINDOW,'checks'=>$checks,'observed_ok'=>!in_array(false,$checks,true)];
 }
 // Probe config, discovery and local evidence independently, including when the database is unavailable.

@@ -18,8 +18,14 @@ try {
     atomic($db,fn()=>staffSessionCreate($db,$u,'oidc',$raw));
     $_SESSION=['staff_handle'=>$raw,'oidc_handle'=>$raw,'auth_kind'=>'oidc','uid'=>1,'v'=>(int)$u['session_version'],'auth_evidence_pending'=>['config'=>$config]];
     observeAuthRequest($db,$u,'security');acdb((int)query($db,'SELECT COUNT(*) FROM auth_scenario_evidence')->fetchColumn()===0,'no evidence before protected overview');
+    addUser($db,'other@example.test','Other','developer','test-password-only');
+    query($db,'UPDATE oidc_sessions SET user_id=? WHERE handle=?',[2,$handle]);
+    observeAuthRequest($db,$u,'overview');acdb((int)query($db,'SELECT COUNT(*) FROM auth_scenario_evidence')->fetchColumn()===0,'OIDC handle of another principal cannot create evidence');
+    query($db,'UPDATE oidc_sessions SET user_id=? WHERE handle=?',[1,$handle]);
+    $_SESSION['auth_evidence_pending']=['config'=>$config];
     observeAuthRequest($db,$u,'overview');observeAuthRequest($db,$u,'overview');acdb((int)query($db,'SELECT COUNT(*) FROM auth_scenario_evidence')->fetchColumn()===1,'one observation per session');
     applyBackchannelLogout($db,['jti'=>'unmatched','sid'=>'wrong','iat'=>$now]);acdb((int)query($db,'SELECT COUNT(*) FROM auth_scenario_evidence')->fetchColumn()===1,'unmatched logout no proof');acdb(staffSessionValid($db,$u),'unmatched logout preserves active staff session');
+    applyBackchannelLogout($db,['jti'=>'wrong-sub','sid'=>'fixture-sid','sub'=>'other-subject','iat'=>$now]);acdb(staffSessionValid($db,$u),'sid with wrong subject does not revoke');
     applyBackchannelLogout($db,['jti'=>'matched','sid'=>'fixture-sid','iat'=>$now]);applyBackchannelLogout($db,['jti'=>'matched','sid'=>'fixture-sid','iat'=>$now]);acdb((int)query($db,"SELECT COUNT(*) FROM auth_scenario_evidence WHERE scenario='staff_backchannel'")->fetchColumn()===1,'matched signed-handler observation idempotent');
     foreach(['oidc_sessions','staff_sessions'] as $table){$revoked=entity($db,"SELECT revoked_at FROM $table WHERE handle=? AND user_id=?",[$handle,$u['id']]);acdb((int)$revoked['revoked_at']>=$now,'actual revocation: '.$table);}
     acdb(!staffSessionValid($db,$u),'revoked staff session invalid');
