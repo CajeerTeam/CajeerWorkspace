@@ -58,3 +58,7 @@ php bin/workspace profile --check
 ## Приёмка 1.8.0
 
 После исходного `pilot:seed` создайте независимую контрольную организацию командой `pilot:boundary`. Для подписанного допуска выполните реальный связанный сценарий и `pilot:cycle` по [FULL_CYCLE.md](FULL_CYCLE.md). Одна организация недостаточна.
+
+## 1.8.6: область изолированного отчёта
+
+`python3 tools/pilot.py --group recovery --previous /secure/previous/CajeerWorkspace-1.8.5.zip` запускает SQLite-набор установки (`--backend sqlite`) и регрессии планировщика. В отчёте явно указаны `backend: sqlite` и `postgres_acceptance: separate_required`. Условный PostgreSQL-тест не входит в SQLite-набор; неожиданные пропуски по-прежнему делают результат неполным. Отчёт не включает учётные данные PostgreSQL. Отдельно выполнить PostgreSQL-набор на одноразовой базе по [WORKSPACE_UPDATES.md](WORKSPACE_UPDATES.md); он не заменяется успешным SQLite-пилотом.

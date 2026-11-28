@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -18,14 +19,17 @@ import recovery
 class ScheduleTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.t=tempfile.TemporaryDirectory();cls.addClassCleanup(cls.t.cleanup);cls.base=Path(cls.t.name)
+        cls.t=tempfile.TemporaryDirectory(prefix="workspace-schedule-", dir=Path("/tmp").resolve());cls.addClassCleanup(cls.t.cleanup);cls.base=Path(cls.t.name)
+        cls.ok=cls.base/"hook-ok";cls.ok.write_text("#!/bin/sh\nexit 0\n");cls.ok.chmod(0o700)
+        cls.fail=cls.base/"hook-fail";cls.fail.write_text("#!/bin/sh\nexit 1\n");cls.fail.chmod(0o700)
+        s.trusted_file(cls.ok,True);s.trusted_file(cls.fail,True)
         cls.key=cls.base/'key';cls.pub=cls.base/'pub';
         subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',cls.key],check=True,capture_output=True)
         subprocess.run(['openssl','pkey','-in',cls.key,'-pubout','-out',cls.pub],check=True,capture_output=True)
         cls.key.chmod(0o600)
     def setUp(self):
         self.t2=tempfile.TemporaryDirectory(dir=self.base);self.addCleanup(self.t2.cleanup);self.state=Path(self.t2.name)
-        self.c={'root':str(self.state),'archive_dir':str(self.state),'approval_dir':str(self.state),'approval_key':str(self.pub),'approval_pin':recovery.digest(self.pub),'role':'pilot','channel':'stable','timezone':'Europe/Warsaw','days':[1,2,3,4,5,6,7],'start':'00:00','end':'23:59','hooks':{n:'/usr/bin/true' for n in s.ACTIONS},'stop_units':[],'pg_restore_database':None}
+        self.c={'root':str(self.state),'archive_dir':str(self.state),'approval_dir':str(self.state),'approval_key':str(self.pub),'approval_pin':recovery.digest(self.pub),'role':'pilot','channel':'stable','timezone':'Europe/Warsaw','days':[1,2,3,4,5,6,7],'start':'00:00','end':'23:59','hooks':{n:str(self.ok) for n in s.ACTIONS},'stop_units':[],'pg_restore_database':None}
         self.st=s.default_state();self.st['enabled']=True
         self.m={'version':'1.2.4','channel':'stable','commit':'a'*40,'package':{'sha256':'b'*64},'release_key_sha256':'c'*64,'supported_from':[]}
         self.i=s.identity(self.m);self.tx='d'*32;self.calls=[];self.phases=[]
@@ -43,6 +47,25 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(s.default_state()['enabled']);self.assertEqual(s.config(self.c),self.c)
         for changes in ({'channel':'other'},{'days':[0]},{'start':'24:00'},{'end':'00:00'},{'timezone':'No/Zone'},{'hooks':{}},{'approval_pin':'0'*64}):
             with self.assertRaises((ValueError,KeyError)):s.config({**self.c,**changes})
+    def test_trusted_hooks_are_executed_and_unsafe_paths_rejected(self):
+        s.hook(self.c,'health',{'version':'1.2.4'})
+        bad=self.state/'unsafe';bad.write_text('#!/bin/sh\nexit 0\n');bad.chmod(0o722)
+        link=self.state/'symlink';link.symlink_to(self.ok)
+        parent=self.state/'writable';parent.mkdir();parent.chmod(0o777)
+        child=parent/'hook';child.write_text('#!/bin/sh\nexit 0\n');child.chmod(0o700)
+        noexec=self.state/'noexec';noexec.write_text('exit 0');noexec.chmod(0o600)
+        for path in (bad,link,child,noexec,Path(str(self.state)+'/../hook-ok')):
+            with self.subTest(path=path.name):
+                c={**self.c,'hooks':{**self.c['hooks'],'health':str(path)}}
+                with self.assertRaises(ValueError):s.config(c)
+                with self.assertRaises(ValueError):s.hook(c,'health',{})
+        with self.assertRaisesRegex(ValueError,'health hook failed'):
+            s.hook({**self.c,'hooks':{**self.c['hooks'],'health':str(self.fail)}},'health',{})
+    def test_untrusted_hook_blocks_before_install(self):
+        self.start_patches();link=self.state/'untrusted';link.symlink_to(self.ok)
+        self.c['hooks']['health']=str(link)
+        self.assertEqual(self.run_tick(),'check_failed');self.assertEqual(self.calls,[])
+        self.assertEqual(self.phases,[]);self.assertIsNone(self.st['pending'])
     def test_window_midnight_dst(self):
         c={**self.c,'days':[6],'start':'23:00','end':'03:30'}
         # Warsaw DST fall-back: both local 02:15 instants belong to Saturday's overnight window.
@@ -93,9 +116,21 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaises(BlockingIOError):
                 with s.ui.exclusive(self.state/'schedule.lock'):pass
     def test_notification_and_public_report(self):
-        self.c['hooks']['notify']='/usr/bin/false'
+        self.c['hooks']['notify']=str(self.fail)
         s.event(self.state,self.st,self.c,'enabled')
         self.assertTrue(self.st['notification_failed']);p=self.state/'schedule-report.json';self.assertEqual(p.stat().st_mode&0o777,0o640);self.assertNotIn('hooks',p.read_text());self.assertNotIn('approval_key',p.read_text());self.assertEqual(len(self.st['events']),1)
         s.event(self.state,self.st,self.c,'enabled');self.assertEqual(len(self.st['events']),1)
+
+class BackendSelectionTests(unittest.TestCase):
+    def test_pilot_install_backend_selection(self):
+        import pilot
+        installer=runpy.run_path(str(ROOT/'tests/update_install.py'))
+        sqlite=installer['backend_tests']('sqlite');pgsql=installer['backend_tests']('pgsql')
+        all_tests={'InstallTests.'+n for n in unittest.defaultTestLoader.getTestCaseNames(installer['InstallTests'])}
+        self.assertEqual(set(pgsql),{'InstallTests.test_postgres_install'})
+        self.assertFalse(set(sqlite)&set(pgsql));self.assertEqual(set(sqlite)|set(pgsql),all_tests)
+        self.assertIn('InstallTests.test_scheduler_uses_real_installer',sqlite)
+        self.assertEqual(pilot.test_command('update_install.py',ROOT/'tests/update_install.py','php'),[sys.executable,str(ROOT/'tests/update_install.py'),'--backend','sqlite'])
+        self.assertIn('update_schedule.py',pilot.GROUPS['recovery'])
 
 if __name__=='__main__':unittest.main()

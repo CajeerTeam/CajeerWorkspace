@@ -1,5 +1,7 @@
 """Signed offline install, real SQLite backup/objects, interruption and access lease tests."""
+import argparse
 import json
+import shlex
 from contextlib import closing
 import os
 from pathlib import Path
@@ -24,7 +26,7 @@ import release
 class InstallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.t=tempfile.TemporaryDirectory(); cls.addClassCleanup(cls.t.cleanup); cls.base=Path(cls.t.name)
+        cls.t=tempfile.TemporaryDirectory(prefix="workspace-install-",dir=Path("/tmp").resolve()); cls.addClassCleanup(cls.t.cleanup); cls.base=Path(cls.t.name)
         actual=os.getenv('WORKSPACE_PREVIOUS_RELEASE')
         cls.source_schema=51
         current=(ROOT/'VERSION').read_text().strip()
@@ -49,6 +51,8 @@ class InstallTests(unittest.TestCase):
         runtime={k:matrix['runtime'][k] for k in ('php_min','sqlite_min','postgres_min','python_min','architecture')};runtime.update(php_max_exclusive='9.0',extensions=['pdo','curl','session','openssl'])
         cls.m={'format':1,'repository':pkg.REPO,'channel':'stable','version':cls.target,'tag':'v'+cls.target,'commit':'a'*40,'schema':51,'supported_from':[{'version':cls.source,'schema':cls.source_schema,'archive_sha256':recovery.digest(cls.previous)}],'runtime':runtime,'package':{'name':cls.archive.name,'size':cls.archive.stat().st_size,'sha256':recovery.digest(cls.archive),'signature_sha256':recovery.digest(cls.sig)},'matrix_sha256':recovery.sha(files['config/compatibility.json']),'acceptance_sha256':'b'*64,'release_key_sha256':cls.pin,'accepted_at':'2026-01-01T00:00:00Z'}
         cls.native=subprocess.run(['php',ROOT/'bin/workspace','doctor'],env=dict(os.environ,WORKSPACE_DB='sqlite'),capture_output=True).returncode==0
+        if os.getenv('WORKSPACE_UPDATE_REQUIRE_NATIVE')=='1' and not cls.native:
+            raise RuntimeError('Native PHP SQLite PDO/cURL runtime required for installer acceptance')
     @classmethod
     def sign(cls,p,s):subprocess.run(['openssl','dgst','-sha256','-sign',cls.key,'-out',s,p],check=True,capture_output=True)
     def setUp(self):
@@ -86,17 +90,21 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.run_action('finish')['status'],'completed');self.assertFalse((self.data/'update-maintenance.json').exists());self.assertEqual(self.journal()['phase'],'completed')
     def test_scheduler_uses_real_installer(self):
         import update_schedule as sched
-        c={'root':str(self.root),'archive_dir':str(self.previous.parent),'approval_dir':str(self.p),'role':'pilot','channel':'stable','timezone':'UTC','days':[1,2,3,4,5,6,7],'start':'00:00','end':'23:59','hooks':{},'stop_units':[],'pg_restore_database':None}
+        hook_log=self.p/'hook-log';hooks={}
+        archives=self.p/'archives';archives.mkdir(mode=0o700);shutil.copyfile(self.previous,archives/self.previous.name)
+        for name in sched.ACTIONS:
+            path=self.p/('hook-'+name)
+            path.write_text('#!/bin/sh\nprintf "%s\\n" '+shlex.quote(name)+' >> '+shlex.quote(str(hook_log))+'\n');path.chmod(0o700);hooks[name]=str(path)
+        c={'root':str(self.root),'archive_dir':str(archives),'approval_dir':str(self.p),'approval_key':str(self.pub),'approval_pin':self.pin,'role':'pilot','channel':'stable','timezone':'UTC','days':[1,2,3,4,5,6,7],'start':'00:00','end':'23:59','hooks':hooks,'stop_units':[],'pg_restore_database':None}
         state=sched.default_state();state['enabled']=True
         report=ui.read_json(self.state/'report.json');report['package_result']['metadata_sha256']=recovery.sha(recovery.canonical(self.m));ui.atomic_json(self.state/'report.json',report,0o640)
         calls=[]
         def cli(c,env,fd,action,*args):
             calls.append(action);return {**report,'status':{'check':'compatible','download':'downloaded','plan':'planned'}[action]}
-        def hook(c,name,info,env=None):calls.append(name)
-        with patch.object(sched,'config',return_value=c),patch.object(sched,'in_window',return_value=True),patch.object(sched,'cli',side_effect=cli),patch.object(sched,'hook',side_effect=hook):
+        with patch.object(sched,'in_window',return_value=True),patch.object(sched,'cli',side_effect=cli):
             with ui.exclusive(self.state/'schedule.lock') as fd:
                 self.assertEqual(sched.run(self.state,state,c,fd,'e'*64)['status'],'pilot_healthy')
-        self.assertEqual(calls,['check','download','plan','quiesce','start','health','open']);self.assertEqual(ui.current(self.root),self.target)
+        self.assertEqual(calls,['check','download','plan']);self.assertEqual(hook_log.read_text().splitlines(),['quiesce','start','health','open']);self.assertEqual(ui.current(self.root),self.target)
         self.assertEqual(self.journal()['phase'],'completed');self.assert_migrated()
         self.assertFalse((self.data/'update-maintenance.json').exists());self.assertIsNotNone(sched.load(self.state)['healthy'])
     def test_resume_after_switch_failure(self):
@@ -155,7 +163,7 @@ class InstallTests(unittest.TestCase):
         with patch.object(ui,'command',return_value=b'active'):
             with self.assertRaises(ValueError):ui.stop_units(['workspace-worker.service'],{},())
     def test_postgres_install(self):
-        if os.getenv('WORKSPACE_UPDATE_TEST_PG')!='1':self.skipTest('Disposable PostgreSQL CI not requested')
+        self.assertEqual(os.getenv('WORKSPACE_UPDATE_TEST_PG'),'1','Explicit disposable PostgreSQL opt-in required')
         self.assertEqual(os.getenv('WORKSPACE_RECOVERY_CI'),'1');self.assertEqual(os.getenv('PGHOST'),'127.0.0.1')
         source='workspace_update_src_'+os.urandom(4).hex(); target='workspace_update_dst_'+os.urandom(4).hex()
         for name in (source,target):
@@ -209,4 +217,13 @@ class InstallTests(unittest.TestCase):
         after['cash']=[]
         with self.assertRaisesRegex(ValueError,'control totals'):ui.controls(before,after,52)
 
-if __name__=='__main__':unittest.main(verbosity=2)
+def backend_tests(backend):
+    names=unittest.defaultTestLoader.getTestCaseNames(InstallTests)
+    return ['InstallTests.'+name for name in names if (name=='test_postgres_install')==(backend=='pgsql')]
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--backend',choices=('sqlite','pgsql'),default=None)
+    args,remaining=parser.parse_known_args()
+    # Explicit named unittest invocations remain supported. Default never runs a conditional PG test.
+    unittest.main(argv=[sys.argv[0],*remaining],defaultTest=backend_tests(args.backend or 'sqlite'),verbosity=2)

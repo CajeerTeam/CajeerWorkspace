@@ -21,8 +21,15 @@ GROUPS = {
     'oss': ['oss_e2e.py', 'book_db.php', 'engine_db.php', 'lite_db.php', 'editorial_db.php', 'forum_db.php', 'bots_db.php'],
     'legal_finance': ['contracts_db.php', 'signing_db.php', 'retention_db.php', 'accounting_db.php', 'financial_books_db.php', 'tax_db.php'],
     'assistant': ['assistant_db.php', 'assistant_draft_db.php', 'assistant_ops_db.php'],
-    'recovery': ['recovery.py', 'recovery_db.php', 'candidate.py', 'update_install.py'],
+    'recovery': ['recovery.py', 'recovery_db.php', 'candidate.py', 'update_install.py', 'update_schedule.py'],
 }
+
+
+def test_command(name, source, php):
+    command=[php if name.endswith('.php') else sys.executable,str(source)]
+    if name=='update_install.py':
+        command.extend(['--backend','sqlite'])
+    return command
 
 
 def run(groups, php, lite_source=None, timeout=180, previous=None):
@@ -61,6 +68,7 @@ def run(groups, php, lite_source=None, timeout=180, previous=None):
             candidate.archive_payload(old, candidate.OLD)
             env['WORKSPACE_PREVIOUS_RELEASE']=str(old)
             env['WORKSPACE_CANDIDATE_REQUIRE_NATIVE']='1'
+            env['WORKSPACE_UPDATE_REQUIRE_NATIVE']='1'
         for group in groups:
             rows = []
             for name in GROUPS[group]:
@@ -68,12 +76,14 @@ def run(groups, php, lite_source=None, timeout=180, previous=None):
                 digest = hashlib.sha256(source.read_bytes()).hexdigest()
                 started = time.monotonic()
                 row = {'test': name, 'sha256': digest, 'exit_code': None, 'status': 'blocked'}
+                if name == 'update_install.py':
+                    row['backend'] = 'sqlite'
                 if name == 'lite_db.php' and not lite_source:
                     row['status'] = 'missing_lite_source'
                 elif name in ('candidate.py','update_install.py') and not previous:
                     row['status']='missing_previous_release'
                 else:
-                    cmd = [php if name.endswith('.php') else sys.executable, str(source)]
+                    cmd = test_command(name,source,php)
                     try:
                         proc = subprocess.run(cmd, cwd=sandbox, env=env, capture_output=True, timeout=timeout)
                         skipped=bool(re.search(rb'\bskipped[= ]+[1-9]\d*',proc.stderr+proc.stdout,re.I))
@@ -94,14 +104,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--group', action='append', choices=GROUPS, help='repeat to select groups; defaults to all')
     parser.add_argument('--lite-source', default=os.environ.get('WORKSPACE_LITE_TEST_SOURCE'))
-    parser.add_argument('--previous', help='verified original full 1.8.1 distribution')
+    parser.add_argument('--previous', help='verified original full distribution of the supported predecessor')
     parser.add_argument('--timeout', type=int, default=180)
     args = parser.parse_args()
     if not 10 <= args.timeout <= 1800:
         parser.error('timeout must be 10–1800 seconds')
     php = shutil.which(os.environ.get('PHP_BIN', 'php'))
     report = {'version': (ROOT / 'VERSION').read_text().strip(), 'mode': 'isolated_regression',
-              'live_acceptance': False, 'generated_at': datetime.now(timezone.utc).isoformat()}
+              'live_acceptance': False, 'backend': 'sqlite', 'postgres_acceptance': 'separate_required', 'generated_at': datetime.now(timezone.utc).isoformat()}
     if not php:
         report.update(runtime_ready=False, groups={}, status='blocked_runtime')
     else:
