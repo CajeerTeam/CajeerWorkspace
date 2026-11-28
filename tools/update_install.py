@@ -155,6 +155,9 @@ def controls(before, after, target_schema):
     require(after['schema']==target_schema,'Target schema not ready')
     if before['schema']==target_schema:
         require(before==after,'Unexpected changes to same-schema data')
+    elif before['schema']==51 and target_schema==52:
+        import candidate
+        require(candidate.migrated_matches(before,after),'Migration 52 changed existing data or control totals')
     else:
         # Forward schema changes may alter tables, but financial balances and referenced files must survive.
         require(all(before[k]==after[k] for k in ('cash','ledger','objects')),'Financial or document control totals changed')
@@ -251,7 +254,9 @@ def install(args):
             if args.action=='rollback':
                 if 'backup_sha256' in j:
                     before=backup_verify(old,tx/j['backup_dir'],j['backup_sha256'],env,fds)
-                    require(snapshot(old,backend,data,objects,env,fds)==before,'Rollback requires exact restored pre-update DB and objects; keep writers stopped')
+                    try: restored=snapshot(old,backend,data,objects,env,fds)
+                    except (ValueError,RuntimeError) as exc: raise ValueError('Rollback requires exact restored pre-update DB and objects; keep writers stopped') from exc
+                    require(restored==before,'Rollback requires exact restored pre-update DB and objects; keep writers stopped')
                 else:
                     require(j['phase'] in ('guarded','backup_started') and current(root)==j['source'],'No verified backup after mutation; keep writers stopped')
                     snapshot(old,backend,data,objects,env,fds)  # integrity/ledger/objects, no installer mutation yet

@@ -131,6 +131,7 @@ function workspaceSectionSearch(array $nav,string $term): array {
 function workspaceProjectSections(array $user,array $project,string $role): array {
     $id=(int)$project['id'];$groups=[];
     $add=static function(string $group,string $page,string $label)use(&$groups,$id):void{$groups[$group][$page]=['label'=>$label,'href'=>url($page,['project'=>$id])];};
+    $add('Работа','history','История проекта');
     if(roleAllows($role,'manage'))$add('Работа','project_management','Управление объёмом, календарём и изменениями');
     if(roleAllows($role,'work')||roleAllows($role,'finance'))$add('Работа','workload','Спринты, загрузка и таймшиты');
     if(roleAllows($role,'work')&&roleAllows($role,'connections'))$add('Работа','lead','Рабочее место тимлида / Review');

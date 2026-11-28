@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release switch for the schema-51 release candidate (POSIX)."""
+"""Offline release switch for the schema-52 release candidate (POSIX)."""
 import argparse
 import fcntl
 import json
@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.8.9', '1.9.0'
-OLD_SCHEMA, SCHEMA = 51, 51
+OLD, NEW = '1.9.0', '1.9.1'
+OLD_SCHEMA, SCHEMA = 51, 52
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -195,8 +195,19 @@ def old_snapshot(folder, backend, data, objects, env):
 
 
 def migrated_matches(before, after):
-    # No schema change: every business row, sequence, and object must be identical.
-    return before['schema']==OLD_SCHEMA and after['schema']==SCHEMA and recovery.canonical(before)==recovery.canonical(after)
+    # Only migration 52's new tables and sequences may differ; existing data is immutable.
+    if before['schema']!=OLD_SCHEMA or after['schema']!=SCHEMA: return False
+    if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')): return False
+    old,new=before['tables'],after['tables']
+    added={'workspace_saved_queries','workspace_handoffs','workspace_pr_refs'}
+    if set(new)!=set(old)|added: return False
+    if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'): return False
+    if old['schema_migrations']['rows']!=OLD_SCHEMA or new['schema_migrations']['rows']!=SCHEMA: return False
+    if any(new[k]['rows']!=0 for k in ('workspace_saved_queries','workspace_handoffs')): return False
+    a,b=before['sequences'],after['sequences']
+    if isinstance(a,dict):
+        return isinstance(b,dict) and set(b)==set(a)|{'workspace_saved_queries_id_seq','workspace_handoffs_id_seq'} and all(b[k]==v for k,v in a.items())
+    return recovery.canonical(a)==recovery.canonical(b)
 
 
 def smoke(folder, version, env, upgrade=False):

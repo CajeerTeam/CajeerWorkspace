@@ -195,7 +195,7 @@ function ghManage(PDO $db,array $user,int $project,string $act,array $form): voi
         $version=workloadInt($form['version']??null,0,PHP_INT_MAX);
         if($act==='github.link') {
             $kind=choice($form['kind']??null,['issue'=>'','pull'=>'']);$number=ghId($form['number']??null);
-            if($old && $old['kind']===$kind&&(int)$old['number']===$number) return;
+            if($old && $old['kind']===$kind&&(int)$old['number']===$number) {if($kind==='pull')connectedRememberPr($db,$project,(int)$repo['id'],$number);return;}
         } elseif(!$old) return;
         if(($old?(int)$old['version']:0)!==$version) throw new Problem('Связь уже изменена. Обновите страницу.',409);
         query($db,"UPDATE github_jobs SET state='cancelled',claim=NULL,lease_until=NULL,finished_at=?,last_error='Связь изменена' WHERE repository_binding=? AND task_id=? AND state IN ('pending','running')",[time(),$repo['id'],$task]);
@@ -203,6 +203,7 @@ function ghManage(PDO $db,array $user,int $project,string $act,array $form): voi
         else {
             if(!$old && (int)query($db,'SELECT count(*) FROM github_task_links WHERE repository_binding=?',[$repo['id']])->fetchColumn()>=GH_MAX_LINKS) throw new Problem('Лимит: 100 связанных задач на репозиторий.',409);
             query($db,"INSERT INTO github_task_links(task_id,project_id,repository_binding,kind,number) VALUES(?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET kind=excluded.kind,number=excluded.number,version=github_task_links.version+1,snapshot=NULL,synced_at=NULL,last_error=''",[$task,$project,$repo['id'],$kind,$number]);
+            if($kind==='pull')connectedRememberPr($db,$project,(int)$repo['id'],$number);
             ghQueue($db,$repo,entity($db,'SELECT task_id,version FROM github_task_links WHERE task_id=?',[$task]));
         }
         leadInvalidateLink($db,$u,$project,$task);

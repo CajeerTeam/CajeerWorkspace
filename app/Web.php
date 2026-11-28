@@ -5,7 +5,7 @@ namespace Workspace;
 
 use PDO;
 
-const PAGE_TITLES = ['release_trace'=>'След выпуска и эксплуатации','books'=>'Финансовые книги','capacity'=>'Ёмкость команд','project_management'=>'Управление проектом','portfolio'=>'Портфель владельца','service_ops'=>'Эксплуатация и поддержка','lead'=>'Рабочее место тимлида','assistant'=>'AI-ассистент проекта','overview'=>'Сегодня','projects'=>'Проекты','project'=>'Проект','finance'=>'Финансы','documents'=>'Документы','document'=>'История документа','connections'=>'Подключения','team'=>'Команда','login'=>'Вход в Workspace','invite'=>'Принять приглашение','search'=>'Поиск','notifications'=>'Напоминания','digest'=>'Сводка владельцу','audit'=>'Аудит','payments'=>'Согласование платежей','security'=>'Безопасность','task'=>'Задача','workload'=>'Спринты и время','clients'=>'Клиенты и заказы','oss_maintenance'=>'Сопровождение OSS','oss'=>'Open-source workflow','github'=>'GitHub App','delivery'=>'Карточка поставки и QA','releases'=>'Выпуски проекта','infrastructure'=>'Инфраструктура проекта','deployments'=>'Управляемое развёртывание','invoices'=>'Счета и задолженность','accounting'=>'Бухгалтерский журнал','bank'=>'Банковская сверка','economics'=>'Экономика проекта','tax'=>'UK VAT','contracts'=>'Карточки договоров','preparation'=>'Подготовка документов','approved_acts'=>'Согласованные акты','signing'=>'Подписание и архив','retention'=>'Хранение и выдача','engine'=>'Сайты и публикации Engine','book'=>'Книги и документация','forum'=>'Обсуждения Forum','lite'=>'Сайты EngineLite','editorial'=>'Редакторские выпуски','logs'=>'Журналы Logs','bots'=>'Доставка Bots','incidents'=>'Инциденты и дежурства','reliability'=>'Надёжность интеграций'];
+const PAGE_TITLES = ['object'=>'Связанный объект','history'=>'История проекта','release_trace'=>'След выпуска и эксплуатации','books'=>'Финансовые книги','capacity'=>'Ёмкость команд','project_management'=>'Управление проектом','portfolio'=>'Портфель владельца','service_ops'=>'Эксплуатация и поддержка','lead'=>'Рабочее место тимлида','assistant'=>'AI-ассистент проекта','overview'=>'Сегодня','projects'=>'Проекты','project'=>'Проект','finance'=>'Финансы','documents'=>'Документы','document'=>'История документа','connections'=>'Подключения','team'=>'Команда','login'=>'Вход в Workspace','invite'=>'Принять приглашение','search'=>'Поиск','notifications'=>'Напоминания','digest'=>'Сводка владельцу','audit'=>'Аудит','payments'=>'Согласование платежей','security'=>'Безопасность','task'=>'Задача','workload'=>'Спринты и время','clients'=>'Клиенты и заказы','oss_maintenance'=>'Сопровождение OSS','oss'=>'Open-source workflow','github'=>'GitHub App','delivery'=>'Карточка поставки и QA','releases'=>'Выпуски проекта','infrastructure'=>'Инфраструктура проекта','deployments'=>'Управляемое развёртывание','invoices'=>'Счета и задолженность','accounting'=>'Бухгалтерский журнал','bank'=>'Банковская сверка','economics'=>'Экономика проекта','tax'=>'UK VAT','contracts'=>'Карточки договоров','preparation'=>'Подготовка документов','approved_acts'=>'Согласованные акты','signing'=>'Подписание и архив','retention'=>'Хранение и выдача','engine'=>'Сайты и публикации Engine','book'=>'Книги и документация','forum'=>'Обсуждения Forum','lite'=>'Сайты EngineLite','editorial'=>'Редакторские выпуски','logs'=>'Журналы Logs','bots'=>'Доставка Bots','incidents'=>'Инциденты и дежурства','reliability'=>'Надёжность интеграций'];
 const PAGE_RIGHTS = ['release_trace'=>'connections','portfolio'=>'finance','service_ops'=>'connections','finance'=>'finance','export'=>'finance','documents'=>'legal','document'=>'legal','download'=>'legal','connections'=>'connections','team'=>'people','audit'=>'audit','payments'=>'finance','invoices'=>'finance','economics'=>'finance','tax.print'=>'finance','contracts'=>'legal','preparation'=>'legal','prep.print'=>'legal','approved_acts'=>'finance','prep.act'=>'finance','signing'=>'legal','sign.download'=>'legal','retention'=>'legal','engine'=>'connections','book'=>'connections','book.export'=>'connections','forum'=>'connections','lite'=>'connections','editorial'=>'connections','logs'=>'connections','logs.export'=>'connections','bots'=>'connections','incidents'=>'connections'];
 
 function h(mixed $value): string {
@@ -178,6 +178,14 @@ function handlePost(PDO $db, ?array $user): never {
     $key = word($_POST['request_key'] ?? '',32,'Форма');
     $projectId = static fn() => numberId($_POST['project_id'] ?? 0);
     switch ($act) {
+        case 'search.save':
+            connectedSave($db,$user,$_POST,mfaFresh());$_SESSION['notice']='Выборка сохранена.';go('search');
+        case 'search.delete':
+            connectedDelete($db,$user,numberId($_POST['id']??0));go('search');
+        case 'task.handoff':
+            $tid=connectedHandoff($db,$user,$key,numberId($_POST['task_id']??0),numberId($_POST['version']??0),numberId($_POST['recipient_id']??0),word($_POST['note']??'',1000,'Контекст передачи'));$_SESSION['notice']='Задача передана, упоминание доставлено во входящие.';go('task',['id'=>$tid]);
+        case 'handoff.read':
+            connectedRead($db,$user,numberId($_POST['id']??0));go('notifications');
         case 'ai.cancel':
         case 'ai.rate':
             aiOpsAction($db,$user,$act,word($_POST['handle']??'',32,'Вызов'),$_POST['quality']??null);go('assistant');
@@ -678,21 +686,35 @@ function dispatch(PDO $db, ?array $user, string $page): void {
         case 'workload':
             if (!$projectId) throw new Problem('Выберите проект.',404);
             $data=workloadPage($db,$user,$projectId,weekStart($_GET['week']??gmdate('Y-m-d',strtotime('monday this week'))),optionalId($_GET['sprint']??'')); break;
+        case 'object':
+            $object=connectedObject($db,$user,numberId($projectId),word($_GET['kind']??'',32,'Тип'),numberId($_GET['id']??0),optionalId($_GET['repo']??''),mfaFresh());
+            $data=['object'=>$object,'related'=>connectedRelations($db,$user,$object,mfaFresh())];break;
+        case 'history':
+            $data=connectedHistory($db,$user,numberId($projectId),mfaFresh(),optionalId($_GET['before']??''));break;
         case 'search':
-            $data=discoverySearch($db,$user,word($_GET['q']??'',120,'Поиск',false),$projectId,word($_GET['kind']??'',32,'Тип',false),numberId($_GET['n']??1),mfaFresh());$data['sectionMatches']=workspaceSectionSearch(workspaceNavigation($user),$data['term']);
-            $data['projectSections']=[];if($projectId!==null){foreach(workspaceProjectSections($user,allowedProject($db,$user,$projectId),projectRole($db,$user,$projectId)) as $group=>$items)foreach($items as $key=>$item)if($data['term']===''||preg_match('/'.preg_quote($data['term'],'/').'/iu',$group.' '.$item['label'].' '.$key)===1)$data['projectSections'][]=$item;}break;
+            $anchor=word($_GET['anchor']??'',32,'Связь',false);
+            if($anchor!==''){
+                $f=connectedSearchCriteria($db,$user,$_GET,mfaFresh());$object=connectedObject($db,$user,numberId($projectId),$anchor,numberId($f['anchor_id']),optionalId($f['repo']),mfaFresh());
+                $data=['term'=>$f['q'],'project'=>$projectId,'kind'=>$f['kind'],'pageNo'=>1,'projects'=>discoveryProjects($db,$user),'labels'=>[''=>'Все связанные']+CONNECTED_TYPES,'matches'=>[],'errors'=>[],'more'=>[],'restricted'=>false,'anchorObject'=>$object,'related'=>connectedRelations($db,$user,$object,mfaFresh(),$f['q'],$f['kind'])];
+            }else{
+                $data=discoverySearch($db,$user,word($_GET['q']??'',120,'Поиск',false),$projectId,word($_GET['kind']??'',32,'Тип',false),numberId($_GET['n']??1),mfaFresh());$data['sectionMatches']=workspaceSectionSearch(workspaceNavigation($user),$data['term']);
+                $data['projectSections']=[];if($projectId!==null){foreach(workspaceProjectSections($user,allowedProject($db,$user,$projectId),projectRole($db,$user,$projectId)) as $group=>$items)foreach($items as $k=>$item)if($data['term']===''||preg_match('/'.preg_quote($data['term'],'/').'/iu',$group.' '.$item['label'].' '.$k)===1)$data['projectSections'][]=$item;}
+            }
+            $data['savedQueries']=connectedSaved($db,$user,mfaFresh());break;
         case 'notifications':
-            $data=reminderInbox($db,$user,$projectId,mfaFresh(),time(),word($_GET['kind']??'',32,'Тип',false),numberId($_GET['n']??1),choice($_GET['unread']??'0',['0'=>'','1'=>''])==='1')+reminderSettings($db,$user,$projectId,mfaFresh());if($user['role']==='owner'&&mfaFresh())$data['freelanceReminders']=freelanceReminders($db,$user,$projectId);break;
+            $data=reminderInbox($db,$user,$projectId,mfaFresh(),time(),word($_GET['kind']??'',32,'Тип',false),numberId($_GET['n']??1),choice($_GET['unread']??'0',['0'=>'','1'=>''])==='1')+reminderSettings($db,$user,$projectId,mfaFresh());$data['handoffs']=connectedHandoffs($db,$user,$projectId,null,($data['unread']??false),optionalId($_GET['handoff_before']??''));if($user['role']==='owner'&&mfaFresh())$data['freelanceReminders']=freelanceReminders($db,$user,$projectId);break;
         case 'digest':
             $horizon=(int)choice($_GET['horizon']??'7',array_combine(array_map('strval',range(0,90)),range(0,90)));$data=reminderDigest($db,$user,$projectId,mfaFresh(),time(),$horizon);break;
         case 'overview':
-            $data=todayPage($db,$user,$_GET['mode']??null,mfaFresh());break;
+            $data=todayPage($db,$user,$_GET['mode']??null,mfaFresh());$data['todayHandoffs']=array_slice(connectedHandoffs($db,$user,null,null,true),0,5);break;
         case 'projects':
             $data['projects'] = query($db,"SELECT p.*,COUNT(t.id) tasks,COUNT(CASE WHEN t.state='done' THEN 1 END) done FROM projects p LEFT JOIN tasks t ON t.project_id=p.id WHERE $scope GROUP BY p.id ORDER BY p.id DESC",$scopeArgs)->fetchAll();
             break;
         case 'task':
             $t=planningTask($db,$user,numberId($_GET['id']??0)); $pid=(int)$t['project_id'];
             $data=['task'=>$t,'projectRole'=>projectRole($db,$user,$pid),'dependencies'=>planningDependencies($db,$user,(int)$t['id']),'blocked'=>blockedTask($db,$pid,(int)$t['id'])];
+            $data['handoffs']=connectedHandoffs($db,$user,$pid,(int)$t['id'],false,optionalId($_GET['handoff_before']??''));
+            $data['handoffPeople']=[];if(roleAllows($data['projectRole'],'work')&&(roleAllows($data['projectRole'],'manage')||(int)$t['assignee_id']===(int)$user['id'])&&$t['state']!=='done'&&$t['milestone_state']!=='closed')foreach(planningPeople($db,$user,$pid) as $uid=>$name)if((int)$uid!==(int)$user['id']&&(int)$uid!==(int)$t['assignee_id']&&roleAllows(projectRole($db,['id'=>$uid,'organization_id'=>$user['organization_id']],$pid),'work'))$data['handoffPeople'][$uid]=$name;
             $data['github']=ghTaskData($db,$user,$pid,(int)$t['id']);
             $data['contractControl']=query($db,"SELECT c.kind,c.due_on,c.contract_id,CASE WHEN c.kind='obligation' THEN CASE WHEN o.state='open' THEN 1 ELSE 0 END ELSE CASE WHEN c.revision_id=(SELECT r.id FROM contract_revisions r WHERE r.contract_id=c.contract_id AND r.activated_at IS NOT NULL ORDER BY r.revision DESC LIMIT 1) THEN 1 ELSE 0 END END current_control FROM contract_controls c LEFT JOIN contract_obligations o ON o.id=c.obligation_id WHERE c.project_id=? AND c.task_id=?",[$pid,$t['id']])->fetch()?:null;
             if($data['contractControl']&&!roleAllows($data['projectRole'],'legal'))unset($data['contractControl']['contract_id']);
@@ -741,7 +763,7 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             break;
         case 'payments':
             $before=isset($_GET['before'])?numberId($_GET['before']):null;
-            $rows=paymentQueue($db,$user,$projectId,$before);
+            $paymentId=optionalId($_GET['id']??'');$rows=paymentQueue($db,$user,$projectId,$before,$paymentId);if($paymentId!==null&&!$rows)throw new Problem('Платёж не найден.',404);
             $data=['payments'=>array_slice($rows,0,50),'nextBefore'=>count($rows)>50?(int)$rows[49]['id']:null,'selected'=>$projectId,'projects'=>$projectOptions(),'creatable'=>rightProjects($db,$user,'payment.create'),'approvable'=>rightProjects($db,$user,'payment.approve')]; break;
         case 'audit':
             $rows=auditRows($db,$user,$projectId,isset($_GET['before'])?numberId($_GET['before']):null);
@@ -797,7 +819,7 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             break;
         default: throw new Problem('Страница не найдена.',404);
     }
-    $title = match ($page) { 'project'=>$data['project']['title'], 'task'=>$data['task']['title'], 'document'=>$data['doc']['title'], default=>PAGE_TITLES[$page] };
+    $title = match ($page) { 'project'=>$data['project']['title'], 'task'=>$data['task']['title'], 'document'=>$data['doc']['title'], 'object'=>$data['object']['title'], default=>PAGE_TITLES[$page] };
     pageView($page,$title,$user,$data);
 }
 

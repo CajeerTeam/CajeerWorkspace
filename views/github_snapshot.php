@@ -1,5 +1,6 @@
 <?php namespace Workspace; ?>
 <p><a href="<?= h('https://github.com/'.$repo['full_name'].($link['kind']==='pull'?'/pull/':'/issues/').$link['number']) ?>" rel="noopener noreferrer"><?= $link['kind']==='pull'?'PR':'Issue' ?> #<?= (int)$link['number'] ?></a></p>
+<?php if($link['kind']==='pull'&&(int)$repo['active']): ?><p><a href="<?= h(connectedHref('prs',(int)$repo['project_id'],(int)$link['number'],(int)$repo['repository_id'])) ?>">Постоянная ссылка PR и связи</a></p><?php endif ?>
 <?php if ($link['last_error']!==''): ?><p class="planning-warning"><?= h($link['last_error']) ?></p><?php endif ?>
 <?php if (!$link['data']): ?><p>Нет подтверждённого снимка GitHub.</p><?php else: $remote=$link['data']; ?>
 <p><strong><?= h($remote['title']) ?></strong> · <?= h($remote['state']) ?><?= $remote['merged']?' · merged':'' ?></p>

@@ -10,3 +10,5 @@
 <?php if(!array_filter($groups)&&!$errors): ?><p class="empty">Нет напоминаний в выбранной выборке.</p><?php endif ?>
 
 <?php if(isset($freelanceReminders)): ?><section class="panel inset"><h2>Просроченные клиентские счета</h2><?php if(!$freelanceReminders): ?><p>Просроченных связанных счетов нет.</p><?php endif ?><?php foreach(array_slice($freelanceReminders,0,50) as $r): ?><p><a href="<?= h(url('clients',['id'=>$r['order_id']])) ?>"><?= h($r['title']) ?></a> · <a href="<?= h(url('invoices',['project'=>$r['project_id'],'id'=>$r['invoice_id']])) ?>">Счёт #<?= h($r['invoice_id']) ?></a> · <?= h(money((int)$r['outstanding']).' '.$r['currency']) ?> · <?= h(displayDate($r['due_on'])) ?></p><?php endforeach ?><?php if(count($freelanceReminders)>50): ?><p>Показаны первые 50 просроченных счетов; уточните проект.</p><?php endif ?></section><?php endif ?>
+
+<?php if(isset($handoffs)) require ROOT.'/views/handoffs.php'; ?>

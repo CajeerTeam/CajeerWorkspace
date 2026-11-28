@@ -8,8 +8,8 @@ use RuntimeException;
 use Throwable;
 
 const ROOT = __DIR__ . '/..';
-const VERSION = '1.9.0';
-const SCHEMA_VERSION = 51;
+const VERSION = '1.9.1';
+const SCHEMA_VERSION = 52;
 const ROLES = ['owner'=>'Владелец', 'manager'=>'Менеджер команды', 'developer'=>'Разработчик', 'accountant'=>'Бухгалтер', 'legal'=>'Юрист', 'viewer'=>'Наблюдатель'];
 const PROJECT_KINDS = ['internal'=>'Внутренний', 'client'=>'Клиентский', 'oss'=>'Open source'];
 const STATES = ['todo'=>'К работе', 'doing'=>'В работе', 'done'=>'Готово'];
@@ -151,7 +151,7 @@ function actionProject(PDO $db,string $name,int $id): array {
         'sprint.save','sprint.state','sprint.task'=>[(int)entity($db,'SELECT project_id FROM sprints WHERE id=?',[$id])['project_id'],'manage'],
         'time.save','time.submit','time.approve','time.reject'=>[(int)entity($db,'SELECT project_id FROM timesheets WHERE id=?',[$id])['project_id'],in_array($name,['time.approve','time.reject'],true)?'manage':'work'],
         'connection.attach','connection.detach'=>[$id,'operations'],
-        'task.create','task.edit','task.state','task.dependency.add','task.dependency.remove'=>[(int)entity($db,'SELECT project_id FROM tasks WHERE id=?',[$id])['project_id'],$name==='task.state'?'work':'manage'],
+        'task.create','task.edit','task.state','task.handoff','task.dependency.add','task.dependency.remove'=>[(int)entity($db,'SELECT project_id FROM tasks WHERE id=?',[$id])['project_id'],in_array($name,['task.state','task.handoff'],true)?'work':'manage'],
         'milestone.create','milestone.edit','milestone.state'=>[(int)entity($db,'SELECT project_id FROM milestones WHERE id=?',[$id])['project_id'],'manage'],
         'cash.post','cash.reverse'=>[(int)entity($db,'SELECT project_id FROM cash_entries WHERE id=?',[$id])['project_id'],'payment.create'],
         'payment.submit','payment.reverse','payment.cancel','payment.approve','payment.reject'=>[(int)entity($db,'SELECT project_id FROM payment_requests WHERE id=?',[$id])['project_id'],in_array($name,['payment.approve','payment.reject'],true)?'payment.approve':'payment.create'],

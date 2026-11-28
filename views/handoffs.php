@@ -1,0 +1,5 @@
+<?php namespace Workspace; ?>
+<section class="panel inset"><h2>Передача работы и упоминания</h2>
+<?php if(empty($handoffs)): ?><p>Нет доступных передач.</p><?php endif ?>
+<?php foreach(array_slice($handoffs??[],0,50) as $r): ?><div class="splitrow"><div><a href="<?= h(connectedHref('tasks',(int)$r['project_id'],(int)$r['task_id'])) ?>"><?= h($r['title']) ?></a><p><?= h($r['note']) ?></p><small><?= h($r['sender'].' → @'.$r['recipient'].' · '.gmdate('Y-m-d H:i:s',(int)$r['created_at']).' UTC') ?><?= $r['read_at']?' · прочитано':'' ?></small></div><?php if((int)$r['recipient_id']===(int)$user['id']&&!$r['read_at']): ?><form method="post"><?php formFields('handoff.read') ?><input type="hidden" name="id" value="<?= h($r['id']) ?>"><button class="secondary">Прочитано</button></form><?php endif ?></div><?php endforeach ?>
+<?php if(count($handoffs??[])>50): ?><p><a href="<?= h(url(isset($task)?'task':'notifications',(isset($task)?['id'=>$task['id']]:['project'=>$project??'','unread'=>!empty($unread)?'1':'0'])+['handoff_before'=>$handoffs[49]['id']])) ?>">Ранее</a></p><?php endif ?></section>

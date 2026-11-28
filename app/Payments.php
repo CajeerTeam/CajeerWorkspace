@@ -70,12 +70,13 @@ function decidePayment(PDO $db,array $user,string $key,int $id,string $decision)
         return $id;
     });
 }
-function paymentQueue(PDO $db,array $user,?int $project,?int $before=null): array {
+function paymentQueue(PDO $db,array $user,?int $project,?int $before=null,?int $id=null): array {
     if ($project!==null) requireProjectRight($db,$user,$project,'finance');
     [$scope,$args]=projectRightScope($db,$user,'finance');
     $where=$scope;
     if ($project!==null) { $where.=' AND p.id=?'; $args[]=$project; }
     if ($before!==null) { $where.=' AND r.id<?'; $args[]=$before; }
+    if ($id!==null) { $where.=' AND r.id=?'; $args[]=$id; }
     return query($db,"SELECT r.*,p.title project_title,u.name creator,v.name decider,m.invoice_id,s.bill_id supplier_bill_id,s.reference supplier_payment_ref,b.reference supplier_document,c.name supplier_name,b.entity_id supplier_entity_id FROM payment_requests r LEFT JOIN supplier_payments s ON s.request_id=r.id LEFT JOIN supplier_bills b ON b.id=s.bill_id LEFT JOIN counterparties c ON c.id=b.supplier_id LEFT JOIN invoice_movements m ON m.request_id=r.id JOIN projects p ON p.id=r.project_id JOIN users u ON u.id=r.created_by LEFT JOIN users v ON v.id=r.decided_by WHERE $where ORDER BY r.id DESC LIMIT 51",$args)->fetchAll();
 }
 

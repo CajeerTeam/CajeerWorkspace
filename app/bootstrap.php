@@ -82,3 +82,5 @@ require_once __DIR__ . '/ReleaseTrace.php';
 require_once __DIR__ . '/BotsSupport.php';
 
 require_once __DIR__ . '/Today.php';
+
+require_once __DIR__ . '/Connected.php';

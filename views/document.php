@@ -1,4 +1,5 @@
 <?php namespace Workspace; ?>
+<p><a href="<?= h(connectedHref('documents',(int)$doc['project_id'],(int)$doc['id'])) ?>">Постоянная ссылка и связи</a></p>
 <div class="projectmeta"><span class="pill"><?= h(DOC_KINDS[$doc['kind']]) ?></span><a href="<?= h(url('project',['id'=>$doc['project_id']])) ?>"><?= h($doc['project_title']) ?></a></div>
 <?php if ($writable): ?><details class="editor"><summary>Добавить версию</summary><form method="post" enctype="multipart/form-data" class="formgrid"><?php formFields('document.version') ?><input type="hidden" name="project_id" value="<?= (int)$doc['project_id'] ?>"><input type="hidden" name="document_id" value="<?= (int)$doc['id'] ?>"><input type="hidden" name="revision" value="<?= (int)$versions[0]['revision'] ?>">
 <label>Новый PDF до 2 МиБ<input name="pdf" type="file" accept=".pdf,application/pdf" required></label><div class="formend"><button class="primary">Сохранить версию</button></div></form></details><?php endif ?>

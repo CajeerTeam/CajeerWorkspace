@@ -21,6 +21,8 @@ function discoverySources(): array {
       'book'=>['Подборки Book','connections',true,'book_editions x JOIN projects p ON p.id=x.project_id JOIN book_sources bs ON bs.id=x.source_id AND bs.active=1','x.id','x.title',['x.title'],'1=1','book'],
       'preparation'=>['Согласование документов','legal',true,'preparations x JOIN projects p ON p.id=x.project_id','x.id','x.title',['x.title'],'1=1','preparation'],
       'orders'=>['Заказы','owner',true,'client_orders x JOIN projects p ON p.id=x.project_id','x.id','x.title',['x.title'],'1=1','clients'],
+      'prs'=>['Pull requests','connections',false,"(SELECT l.project_id,l.pr_number number,r.repository_id,r.full_name FROM workspace_pr_refs l JOIN github_repositories r ON r.id=l.repository_binding AND r.project_id=l.project_id WHERE r.active=1) x JOIN projects p ON p.id=x.project_id",'x.number',"x.full_name || ' #' || CAST(x.number AS TEXT)",['x.full_name','CAST(x.number AS TEXT)',"x.full_name || ' #' || CAST(x.number AS TEXT)"],'1=1','prs',null,null,null,'x.repository_id'],
+      'payments'=>['Платежи','finance',false,'payment_requests x JOIN projects p ON p.id=x.project_id','x.id',"'Платёж #' || CAST(x.id AS TEXT) || ' · ' || x.memo",['CAST(x.id AS TEXT)','x.memo'],'1=1','payments'],
       'releases'=>['Выпуски','connections',false,'project_releases x JOIN projects p ON p.id=x.project_id','x.id','x.tag',['x.tag','x.commit_sha'],'1=1','releases'],
       'environments'=>['Окружения','connections',false,'infra_environments x JOIN projects p ON p.id=x.project_id','x.id','x.name',['x.name','x.kind'],'1=1','infrastructure'],
       'incidents'=>['Инциденты: реакция','connections',true,'incidents x JOIN projects p ON p.id=x.project_id','x.id','x.condition_code',['x.condition_code','CAST(x.id AS TEXT)'],'1=1','incidents','x.response_due',"x.state='open'",'x.responsible_id',null,true],
@@ -44,6 +46,8 @@ function discoveryAllowed(PDO $db,array $u,int $project,array $s,bool $fresh): v
 function discoveryHref(array $r,string $kind): string {
     $s=discoverySources()[$kind];$id=(int)$r['id'];$p=(int)$r['project_id'];
     return match($s[8]){
+      'prs'=>connectedHref('prs',$p,$id,(int)$r['parent_id']),
+      'payments'=>connectedHref('payments',$p,$id),
       'project','task','document','clients'=>url($s[8],['id'=>$id]),
       'milestone'=>url('project',['id'=>$p,'milestone'=>$id]).'#milestone-'.$id,
       'sprint'=>url('workload',['project'=>$p,'sprint'=>$id]),
@@ -79,7 +83,7 @@ function discoverySearch(PDO $db,array $user,string $term,?int $project,string $
                 if(!$allowed){$matches[$k]=[];$more[$k]=false;continue;}
                 $where.=' AND x.source_id IN ('.implode(',',array_fill(0,count($allowed),'?')).')';$args=[...$args,...$allowed];
             }
-            $predicate=planningSearchSql($db,$s[6]);$sql='SELECT '.discoverySelect($s)." FROM $s[3] WHERE ($where) AND ($s[7]) AND $predicate ORDER BY $s[4] DESC LIMIT ".($limit+1)." OFFSET $offset";
+            $predicate=planningSearchSql($db,$s[6]);$sql='SELECT '.discoverySelect($s)." FROM $s[3] WHERE ($where) AND ($s[7]) AND $predicate ORDER BY $s[4] DESC,p.id DESC LIMIT ".($limit+1)." OFFSET $offset";
             $rows=query($db,$sql,[...$args,...array_fill(0,count($s[6]),planningLike($term))])->fetchAll();$more[$k]=count($rows)>$limit;$rows=array_slice($rows,0,$limit);
             if($k==='book'){$valid=[];foreach($rows as $r){try{bookEdition($db,$u,(int)$r['project_id'],(int)$r['id']);$valid[]=$r;}catch(Problem){/* revoked or invalid source: do not expose the title */}}$rows=$valid;}
             $matches[$k]=$rows;
