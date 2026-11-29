@@ -98,7 +98,7 @@ if ($user && !empty($user['organization_id'])) {
     if (($user['nav_rights']['finance']??can($user,'finance'))) { $nav['finance']='Финансы'; $nav['payments']='Платежи'; $nav['invoices']='Счета'; $nav['economics']='Экономика'; $nav['approved_acts']='Принятые акты'; }
     if (in_array($user['role'],['owner','accountant'],true)) { $nav['accounting']='Бухгалтерия'; $nav['books']='Финансовые книги'; $nav['bank']='Банк'; $nav['tax']='UK VAT'; }
     if (($user['nav_rights']['legal']??can($user,'legal'))) { $nav['documents']='Документы'; $nav['contracts']='Договоры'; $nav['preparation']='Согласование'; $nav['signing']='Подписание'; $nav['retention']='Хранение'; }
-    if (($user['nav_rights']['connections']??can($user,'connections'))) { $nav['connections']='Подключения'; $nav['logs']='Журналы Logs'; $nav['bots']='Доставка Bots'; $nav['incidents']='Инциденты'; $nav['engine']='Сайты Engine'; $nav['book']='Книги'; $nav['forum']='Форум'; $nav['lite']='Сайты Lite'; if(in_array($user['role'],['owner','manager'],true)) $nav['editorial']='Редакторские выпуски'; }
+    if (($user['nav_rights']['connections']??can($user,'connections'))) { $nav['catalog']='Сервисы и review'; $nav['connections']='Подключения'; $nav['logs']='Журналы Logs'; $nav['bots']='Доставка Bots'; $nav['incidents']='Инциденты'; $nav['engine']='Сайты Engine'; $nav['book']='Книги'; $nav['forum']='Форум'; $nav['lite']='Сайты Lite'; if(in_array($user['role'],['owner','manager'],true)) $nav['editorial']='Редакторские выпуски'; }
     if ($user['nav_rights']['audit']??false) $nav['audit']='Аудит';
     if (can($user,'people')) $nav['team']='Команда';
 }
@@ -111,7 +111,7 @@ if ($user && $emergency) $nav=['security'=>'Безопасность'];
 function workspaceNavGroups(array $nav): array {
     $definitions=[
         'Сегодня'=>['overview'], 'Проекты'=>['projects'], 'Поиск'=>['search'],
-        'Работа'=>['assistant','notifications','digest','portfolio','capacity','clients','team'],
+        'Работа'=>['assistant','notifications','digest','portfolio','capacity','clients','team','catalog'],
         'Бизнес'=>['finance','payments','invoices','economics','approved_acts','accounting','books','bank','tax','documents','contracts','preparation','signing','retention'],
         'Управление'=>['connections','logs','bots','incidents','engine','book','forum','lite','editorial','reliability','audit','workspace_updates','invite','security'],
     ];
@@ -139,7 +139,7 @@ function workspaceProjectSections(array $user,array $project,string $role): arra
     if($project['kind']==='oss'&&roleAllows($role,'manage')){$add('Работа','oss','Open-source: triage, публичные вехи и выпуски');$add('Работа','oss_maintenance','Сопровождение OSS');}
     if(roleAllows($role,'finance'))foreach(['finance','economics','approved_acts','payments','invoices'] as $page)$add('Финансы',$page,PAGE_TITLES[$page]);
     if(roleAllows($role,'legal'))foreach(['documents','contracts','preparation','signing'] as $page)$add('Документы',$page,PAGE_TITLES[$page]);
-    if(roleAllows($role,'connections'))foreach(['logs','incidents','service_ops','github','releases','infrastructure','deployments','engine','book','forum','lite','bots'] as $page)$add('Разработка и эксплуатация',$page,PAGE_TITLES[$page]);
+    if(roleAllows($role,'connections'))foreach(['catalog','logs','incidents','service_ops','github','releases','infrastructure','deployments','engine','book','forum','lite','bots'] as $page)$add('Разработка и эксплуатация',$page,PAGE_TITLES[$page]);
     if(roleAllows($role,'connections')&&roleAllows($role,'manage'))$add('Разработка и эксплуатация','editorial',PAGE_TITLES['editorial']);
     if(roleAllows($role,'audit'))$add('Управление','audit',PAGE_TITLES['audit']);
     if($user['role']==='owner'&&$project['kind']==='client')$groups['Работа']['clients']=['label'=>'Клиенты и заказы','href'=>url('clients')];

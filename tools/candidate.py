@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release switch for the schema-52 release candidate (POSIX)."""
+"""Offline release switch for the schema-53 release candidate (POSIX)."""
 import argparse
 import fcntl
 import json
@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.9.1', '1.9.2'
-OLD_SCHEMA, SCHEMA = 52, 52
+OLD, NEW = '1.9.2', '1.9.3'
+OLD_SCHEMA, SCHEMA = 52, 53
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -195,8 +195,17 @@ def old_snapshot(folder, backend, data, objects, env):
 
 
 def migrated_matches(before, after):
-    # This release changes no schema or persistent data during offline switch.
-    return before.get('schema')==OLD_SCHEMA and after.get('schema')==SCHEMA and recovery.canonical(before)==recovery.canonical(after)
+    if before.get('schema')!=52 or after.get('schema')!=53: return False
+    if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')): return False
+    old,new=before['tables'],after['tables']
+    added={'catalog_services','catalog_sites','catalog_shifts'}
+    if set(new)!=set(old)|added or any(new[k]['rows']!=0 for k in added): return False
+    if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'): return False
+    if old['schema_migrations']['rows']!=52 or new['schema_migrations']['rows']!=53: return False
+    a,b=before['sequences'],after['sequences']
+    if isinstance(a,dict):
+        return isinstance(b,dict) and set(b)==set(a)|{'catalog_services_id_seq','catalog_shifts_id_seq'} and all(b[k]==v for k,v in a.items()) and all(b[k]=={'last_value':1,'is_called':False} for k in set(b)-set(a))
+    return recovery.canonical(a)==recovery.canonical(b)
 
 
 def migrated_51_to_52_matches(before, after):
