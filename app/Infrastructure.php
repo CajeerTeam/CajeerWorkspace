@@ -105,11 +105,11 @@ function infraHostCreate(PDO $db,array $user,array $in): int {
 function infraReadObs(PDO $db,int $host): array {
     $out=[]; foreach(query($db,'SELECT * FROM infra_observations WHERE host_id=?',[$host])->fetchAll() as $r){$r['data']=$r['snapshot']===null?null:json_decode($r['snapshot'],true,32,JSON_THROW_ON_ERROR); unset($r['snapshot']); $r['fresh']=$r['success_at']!==null&&$r['error']===''&&(int)$r['success_at']>=time()-INFRA_TTL; $out[$r['source']]=$r;} return $out;
 }
-function infraSync(PDO $db,array $user,int $id,?callable $read=null,bool $cli=false): array {
+function infraSync(PDO $db,array $user,int $id,?callable $read=null,bool $cli=false,?callable $assertLease=null): array {
     $u=orgOwner($db,$user); $started=time();
     // Fence overlapping syncs for each host via a generation/token, without holding a DB transaction over network I/O.
     $token=bin2hex(random_bytes(32));
-    [$generation,$host]=atomic($db,function()use($db,$u,$id,$token){$h=infraHost($db,orgOwner($db,$u),$id); $v=(int)$h['version']+1; query($db,'UPDATE infra_hosts SET version=?,sync_token=? WHERE id=?',[$v,$token,$id]); foreach(['aapanel','servers'] as $source) query($db,"INSERT INTO infra_observations(host_id,source,attempt_at,error) VALUES(?,?,?,'Сверка выполняется') ON CONFLICT(host_id,source) DO UPDATE SET attempt_at=excluded.attempt_at,error=excluded.error",[$id,$source,time()]); return [$v,$h];});
+    [$generation,$host]=atomic($db,function()use($db,$u,$id,$token,$assertLease){if($assertLease!==null)$assertLease();$h=infraHost($db,orgOwner($db,$u),$id); $v=(int)$h['version']+1; query($db,'UPDATE infra_hosts SET version=?,sync_token=? WHERE id=?',[$v,$token,$id]); foreach(['aapanel','servers'] as $source) query($db,"INSERT INTO infra_observations(host_id,source,attempt_at,error) VALUES(?,?,?,'Сверка выполняется') ON CONFLICT(host_id,source) DO UPDATE SET attempt_at=excluded.attempt_at,error=excluded.error",[$id,$source,time()]); return [$v,$h];});
     $results=[];
     foreach(['aapanel','servers'] as $source){
         $data=null; $error='';
@@ -120,7 +120,8 @@ function infraSync(PDO $db,array $user,int $id,?callable $read=null,bool $cli=fa
         if($data!==null){$secret=getenv($c['env']??'')?:''; $serialized=json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE); $value=$source==='servers'?substr($secret,strpos($secret,'=')+1):$secret; if(strlen($value)>=8&&str_contains($serialized,$value)){ $data=null;$error='Источник вернул небезопасные данные.'; }}
         $results[$source]=['data'=>$data,'error'=>$error];
     }
-    return atomic($db,function()use($db,$u,$id,$generation,$results,$started,$token,$cli){
+    return atomic($db,function()use($db,$u,$id,$generation,$results,$started,$token,$cli,$assertLease){
+        if($assertLease!==null)$assertLease();
         $u=orgOwner($db,$u); $h=infraHost($db,$u,$id); if((int)$h['version']!==$generation||$h['sync_token']!==$token) throw new Problem('Начата более новая сверка.',409);
         foreach($results as $source=>$r){
             // Refuse committing observations if the operator changed connection identity during polling.

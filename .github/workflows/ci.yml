@@ -212,7 +212,7 @@ jobs:
           persist-credentials: false
       - run: WORKSPACE_LITE_TEST_SOURCE="$GITHUB_WORKSPACE/.ci-lite" php tests/lite_db.php
   package:
-    needs: [verify, postgres, bots-compatibility, recovery-postgres, release-rehearsal, full-pilot]
+    needs: [verify, postgres, bots-compatibility, recovery-postgres, release-rehearsal, full-pilot, browser-rc, fault-rc]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -369,26 +369,26 @@ jobs:
           expected=${{ matrix.postgres }}
           (( server_version / 10000 == expected ))
       - run: python3 tests/recovery_pg.py '${{ job.services.db.id }}' '${{ matrix.postgres }}'
-      - name: Rehearse PostgreSQL upgrade from actual 1.9.7
+      - name: Rehearse PostgreSQL upgrade from actual 1.9.8
         shell: bash
         run: |
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.9.7' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.9.8' ]]; then
               previous="$commit"
               break
             fi
           done < <(git log --first-parent --format=%H HEAD)
           if [[ -z "$previous" ]]; then
-            echo 'Actual 1.9.7 predecessor missing from Git history; recovery gate blocked.' >&2
+            echo 'Actual 1.9.8 predecessor missing from Git history; recovery gate blocked.' >&2
             exit 1
           fi
           git merge-base --is-ancestor "$previous" HEAD
           mkdir -m 700 "$RUNNER_TEMP/previous-source"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous-source"
           python3 "$RUNNER_TEMP/previous-source/tools/release.py" build --output "$RUNNER_TEMP/previous-dist"
-          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.9.7.zip"
+          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.9.8.zip"
           WORKSPACE_UPDATE_TEST_PG=1 WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend pgsql
 
   release-rehearsal:
@@ -409,13 +409,13 @@ jobs:
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.9.7' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.9.8' ]]; then
               previous="$commit"
               break
             fi
           done < <(git log --first-parent --format=%H HEAD)
           if [[ -z "$previous" ]]; then
-            echo 'Actual 1.9.7 predecessor missing from Git history; release gate blocked.' >&2
+            echo 'Actual 1.9.8 predecessor missing from Git history; release gate blocked.' >&2
             exit 1
           fi
           # Use the last first-parent release ancestor, not an unrelated branch or a version-edited candidate.
@@ -423,7 +423,7 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/previous-source"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous-source"
           python3 "$RUNNER_TEMP/previous-source/tools/release.py" build --output "$RUNNER_TEMP/previous-dist"
-          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.9.7.zip"
+          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-1.9.8.zip"
           WORKSPACE_CANDIDATE_REQUIRE_NATIVE=1 python3 tests/candidate.py
           WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend sqlite
           python3 tests/production.py
@@ -447,13 +447,13 @@ jobs:
           ref: c6a52cbbe4fe123dacdf19b1cfd4ed9b15e0a587
           path: .ci-lite
           persist-credentials: false
-      - name: Build actual 1.9.7 predecessor
+      - name: Build actual 1.9.8 predecessor
         shell: bash
         run: |
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.9.7' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '1.9.8' ]]; then
               previous="$commit"
               break
             fi
@@ -467,7 +467,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B tools/pilot.py --timeout 300 --previous "$RUNNER_TEMP/pilot-dist/CajeerWorkspace-1.9.7.zip" --lite-source "$GITHUB_WORKSPACE/.ci-lite" > "$RUNNER_TEMP/pilot-report.json"
+          python3 -B tools/pilot.py --timeout 300 --previous "$RUNNER_TEMP/pilot-dist/CajeerWorkspace-1.9.8.zip" --lite-source "$GITHUB_WORKSPACE/.ci-lite" > "$RUNNER_TEMP/pilot-report.json"
           python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["full_regression_passed"] is True and r["scope"]=="full" and r["live_acceptance"] is False' "$RUNNER_TEMP/pilot-report.json"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -475,3 +475,50 @@ jobs:
           name: isolated-pilot-report
           path: ${{ runner.temp }}/pilot-report.json
           if-no-files-found: warn
+
+  browser-rc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, curl, openssl
+          coverage: none
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Four native browser journeys
+        run: |
+          set -o pipefail
+          python -B tests/rc_browser.py | tee "$RUNNER_TEMP/browser-rc.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-rc-report
+          path: ${{ runner.temp }}/browser-rc.json
+          if-no-files-found: warn
+
+  fault-rc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, curl, openssl
+          coverage: none
+      - run: python3 -B tests/rc_worker.py
+      - run: php tests/reliability_db.php
+      - run: php tests/ecosystem_db.php
+      - run: python3 -B tests/recovery.py
+      - run: php tests/recovery_db.php
+      - run: python3 -B tests/recovery_http.py

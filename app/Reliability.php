@@ -120,7 +120,14 @@ function relWork(PDO $db,int $limit=10,?callable $read=null): array {
     for($i=0;$i<$limit;$i++){$r=relClaim($db);if(!$r)break;$code='source_unavailable';
         try{$u=organizationUser($db,['id'=>(int)$r['actor_id'],'organization_id'=>(int)$r['organization_id'],'session_version'=>(int)$r['actor_session']]);if(!hash_equals($r['target_hash'],relHostHash(relHost($db,$u,(int)$r['project_id'],(int)$r['host_id']))))throw new Problem('Цель хоста изменилась.',409);}
         catch(Problem){$out[$r['id']]=relFinish($db,$r,'access_revoked');continue;}
-        try{$result=infraSync($db,$u,(int)$r['host_id'],$read,true);if(!empty($result['aapanel']['fresh'])&&!empty($result['servers']['fresh']))$code='ok';}catch(\Throwable){}
+        // The observation transaction must be fenced too, not only relFinish(): a
+        // worker whose lease expired during provider I/O may not publish stale evidence.
+        $lease=static function()use($db,$r,$u):void{
+            $job=entity($db,'SELECT state,claim,lease_until FROM integration_jobs WHERE id=?',[$r['id']]);
+            if($job['state']!=='running'||!hash_equals((string)$r['claim'],(string)$job['claim'])||(int)$job['lease_until']<=time())throw new Problem('Аренда задания истекла.',409);
+            if(!hash_equals($r['target_hash'],relHostHash(relHost($db,$u,(int)$r['project_id'],(int)$r['host_id']))))throw new Problem('Цель хоста изменилась.',409);
+        };
+        try{$result=infraSync($db,$u,(int)$r['host_id'],$read,true,$lease);if(!empty($result['aapanel']['fresh'])&&!empty($result['servers']['fresh']))$code='ok';}catch(\Throwable){}
         $out[$r['id']]=relFinish($db,$r,$code);
     }return $out;
 }

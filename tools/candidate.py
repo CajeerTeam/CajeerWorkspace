@@ -15,7 +15,7 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.9.7', '1.9.8'
+OLD, NEW = '1.9.8', '1.9.9'
 OLD_SCHEMA, SCHEMA = 55, 55
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 

@@ -195,6 +195,17 @@ class ProductionTests(unittest.TestCase):
         with self.assertRaises(ValueError):prod.statement(self.archive,self.prev,self.reports(),self.pin)
         v['integrations']['engine']['target_hash']='c'*64;v['ci']['jobs']['postgres']='failure'
         with self.assertRaises(ValueError):prod.statement(self.archive,self.prev,self.reports(),self.pin)
+    def test_rc_gates_required(self):
+        review=self.data['review.json']
+        for gate in ('browser-rc','fault-rc'):
+            review['ci']['jobs'][gate]='skipped'
+            with self.assertRaises(ValueError):prod.statement(self.archive,self.prev,self.reports(),self.pin)
+            review['ci']['jobs'][gate]='success'
+        for check in ('browser_developer','browser_team','browser_company','browser_freelancer','browser_keyboard_mobile','worker_lease_fencing','provider_outage_recovery','fleet_access_revocation'):
+            review['checks'][check]['passed']=False
+            with self.assertRaises(ValueError):prod.statement(self.archive,self.prev,self.reports(),self.pin)
+            review['checks'][check]['passed']=True
+
     def test_distinct_reviewers(self):
         registry=self.root/'registry';registry.mkdir(mode=0o700)
         for p in self.registry.iterdir():(registry/p.name).write_bytes(p.read_bytes())

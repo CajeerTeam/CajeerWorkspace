@@ -236,3 +236,9 @@ textarea {font:inherit;min-width:0;width:100%;padding:8px 10px;border:1px solid 
 }
 
 .dx-command{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow:auto}
+
+/* Release candidate: focusable skip destination and contained long evidence values. */
+#content:focus-visible { outline: 3px solid #bc811d; outline-offset: -3px; }
+.main, .guestmain, .panel, .inset, .formgrid > *, fieldset { min-width: 0; }
+.main code, .guestmain code, .main pre, .guestmain pre { overflow-wrap: anywhere; }
+.tablewrap[tabindex="0"]:focus-visible { outline: 3px solid #bc811d; outline-offset: -3px; }

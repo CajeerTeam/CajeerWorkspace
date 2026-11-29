@@ -14,6 +14,15 @@ try{atomic($db,function()use($db,$u,$p,$h){relQueueHost($db,$u,$p,$h);throw new 
 $r=relReconcile($db,$u,$p);rc($r['infra']===1&&$r['github']===1,'reconcile queued');relReconcile($db,$u,$p);rc((int)query($db,'SELECT COUNT(*) FROM integration_jobs')->fetchColumn()===1&&(int)query($db,'SELECT COUNT(*) FROM github_jobs')->fetchColumn()===1,'dedup');
 $j=relClaim($db);rc($j['state']==='running'&&relClaim($db)===null,'exclusive claim');query($db,'UPDATE integration_jobs SET lease_until=0 WHERE id=?',[$j['id']]);$next=relClaim($db);rc($next['claim']!==$j['claim']&&(int)$next['attempts']===2,'expired lease');rc(relFinish($db,$j,'ok')==='superseded','stale completion');rc(relFinish($db,$next,'source_unavailable')==='pending','retry');
 $id=(int)$j['id'];for($i=2;$i<REL_BUDGET;$i++){query($db,'UPDATE integration_jobs SET available_at=0 WHERE id=?',[$id]);$out=relWork($db,1,fn()=>throw new Problem('PRIVATE_SOURCE_ERROR',503));rc($out[$id]===($i===REL_BUDGET-1?'dead':'pending'),'budget step '.$i);}rc(relClaim($db)===null,'DLQ not claimed');rr(fn()=>relRetry($db,$u,$other,'infra',$id),'cross project retry');relRetry($db,$u,$p,'infra',$id);rc((int)entity($db,'SELECT attempts FROM integration_jobs WHERE id=?',[$id])['attempts']===0,'retry resets budget');rc(relWork($db,1,__NAMESPACE__.'\\infraFixture')[$id]==='done','source recovered');rc(!str_contains(json_encode(relPage($db,$u,$p)),'PRIVATE_SOURCE_ERROR'),'no source payload');
+// A worker may lose its lease during I/O, before the observation commit.
+$before=infraReadObs($db,$h);$late=relQueueHost($db,$u,$p,$h);
+$expired=false;$result=relWork($db,1,function($method,$url,$headers,$form)use($db,$late,&$expired){
+    if(!$expired){query($db,'UPDATE integration_jobs SET lease_until=0 WHERE id=?',[$late]);$expired=true;}
+    $r=infraFixture($method,$url,$headers,$form);if($method==='GET')$r['data']['name']='Late worker evidence';return $r;
+});
+rc($result[$late]==='superseded','expired worker completion fenced');
+$after=infraReadObs($db,$h);rc($after['servers']['data']===$before['servers']['data']&&$after['servers']['success_at']===$before['servers']['success_at'],'expired worker observation fenced');
+rc(relWork($db,1,__NAMESPACE__.'\\infraFixture')[$late]==='done','new worker recovers after expiry');
 // Native GitHub dead-letter can be individually reopened; old generation cannot.
 $g=ghClaim($db);rc($g!==null,'native claim');query($db,'UPDATE github_jobs SET attempts=8 WHERE id=?',[$g['id']]);rc(ghFinish($db,$g,null,null,new GitHubFailure(503))==='dead','native DLQ');relRetry($db,$u,$p,'github',(int)$g['id']);rc(ghClaim($db)!==null,'individual GH retry');
 // Deterministic rate across transactions, provider independence and rollback.
@@ -26,6 +35,6 @@ logsConfigure($db,$u,$p,30,true,$send);atomic($db,fn()=>logsEnqueue($db,1,$p,'ta
 $notFound=true;rc(relLogsVerify($db,$u,$p,$log,$send)==='not_found','absence not proof');$notFound=false;$wrong=true;rr(fn()=>relLogsVerify($db,$u,$p,$log,$send),'mismatched receipt');$wrong=false;rc(relLogsVerify($db,$u,$p,$log,$send)==='delivered'&&$post===REL_BUDGET,'read only verify');rr(fn()=>relRetry($db,$u,$p,'logs',$log),'delivered cannot requeue');
 $journal=relPage($db,$u,$p);rc(count($journal['relJournalRows'])>5,'journal');$_SESSION=['csrf'=>'test','mfa_at'=>time()];ob_start();pageView('reliability','Reliability',$u,$journal);$html=ob_get_clean();rc(str_contains($html,'retry_budget')&&!str_contains($html,'PRIVATE_LOG_ERROR'),'safe render');rc(sensitiveAction('reliability.retry'),'MFA');
 logsPrune($db,time()+31*86400);rc((int)query($db,"SELECT COUNT(*) FROM integration_journal WHERE provider='logs'")->fetchColumn()===0,'retention journal');
-if(in_array('--postgres',$argv,true)){$tr=migrateToPostgres($dir.'/source.sqlite');$pg=postgresConnect();rc((int)$tr['tables']['integration_jobs']['rows']===1,'PG transfer');rc(count(relPage($pg,$u,$p)['relRows']['infra'])===1,'PG page');$pg=null;}
+if(in_array('--postgres',$argv,true)){$tr=migrateToPostgres($dir.'/source.sqlite');$pg=postgresConnect();rc((int)$tr['tables']['integration_jobs']['rows']===2,'PG transfer');rc(count(relPage($pg,$u,$p)['relRows']['infra'])===2,'PG page');$pg=null;}
 echo "OK · $n reliability + infrastructure fixture checks\n";
 }finally{$db=null;rclean($dir);}

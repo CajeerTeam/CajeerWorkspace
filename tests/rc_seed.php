@@ -1,0 +1,16 @@
+<?php
+declare(strict_types=1); namespace Workspace;
+require __DIR__.'/../app/bootstrap.php';
+function todayKey():string{return bin2hex(random_bytes(16));}
+if(PHP_SAPI!=='cli'||getenv('WORKSPACE_RC_DISPOSABLE')!=='1'||getenv('WORKSPACE_DB')!=='sqlite'||!getenv('WORKSPACE_DATA'))throw new \RuntimeException('Disposable SQLite fixture required');
+$db=database(true);foreach(['owner','developer','manager'] as $i=>$role)addUser($db,$role.'@example.test',['Owner','Developer','Manager'][$i],$role,'test-password-only',$i===0);
+$o=organizationUser($db,['id'=>1]);$d=organizationUser($db,['id'=>2]);$m=organizationUser($db,['id'=>3]);$p=createProject($db,$o,todayKey(),['title'=>'Client','kind'=>'client']);$priv=createProject($db,$o,todayKey(),['title'=>'Secret private','kind'=>'internal']);foreach([2,3] as $i)changeMembership($db,$o,'project',$p,$i,true);
+$t=createTask($db,$o,todayKey(),$p,['title'=>'Implement','assignee'=>'2','due_on'=>'2026-12-01','result_customer'=>'Owner','acceptance_criteria'=>'Done']);$pre=createTask($db,$o,todayKey(),$p,['title'=>'API','assignee'=>'3','due_on'=>'2026-11-25','result_customer'=>'Owner','acceptance_criteria'=>'Done']);
+createTask($db,$o,todayKey(),$priv,['title'=>'Secret task','result_customer'=>'Owner','acceptance_criteria'=>'Done']);changeDependency($db,$o,todayKey(),$t,1,$pre,true);query($db,"UPDATE lead_waits SET reason='Waiting for API' WHERE task_id=?",[$t]);
+$repo=insertId($db,'INSERT INTO github_repositories(project_id,repository_id,installation_id,full_name) VALUES(?,?,?,?)',[$p,40,30,'owner/example']);ghManage($db,$o,$p,'github.link',['task_id'=>$t,'version'=>0,'kind'=>'pull','number'=>7]);$sha=str_repeat('a',40);query($db,'UPDATE github_task_links SET snapshot=?,synced_at=? WHERE task_id=?',[json_encode(['state'=>'open','merged'=>false,'head_sha'=>$sha]),time(),$t]);$review=leadReview($db,$o,$p,todayKey(),['task_id'=>$t,'operation'=>'assign','reviewer_id'=>3,'note'=>'Review request','head_sha'=>$sha,'pin_hash'=>leadPinHash(leadPin(leadLink($db,$p,$t),time()))]);
+$party=insertId($db,'INSERT INTO counterparties(organization_id,name) VALUES(1,?)',['Payer']);$contact=insertId($db,'INSERT INTO counterparty_contacts(organization_id,counterparty_id,name,email) VALUES(1,?,?,?)',[$party,'Client contact','client@example.test']);
+$mkOrder=fn($title)=>insertId($db,'INSERT INTO client_orders(organization_id,project_id,counterparty_id,contact_id,title,request_text,client_name,contact_name,contact_email,created_by,created_at) VALUES(1,?,?,?,?,?,?,?,?,1,?)',[$p,$party,$contact,$title,'Request','Payer','Client contact','client@example.test',time()]);
+$order=$mkOrder('Offered order');$offer=insertId($db,"INSERT INTO client_offers(order_id,revision,scope,currency,status,offered_at) VALUES(?,1,'scope','EUR','offered',?)",[$order,time()]);$stage=insertId($db,"INSERT INTO client_stages(order_id,offer_id,project_id,title,scope,due_on,amount_minor) VALUES(?,?,?,'Stage','scope','2026-12-05',100)",[$order,$offer,$p]);
+
+$work=createTask($db,$o,todayKey(),$p,['title'=>'RC keyboard task','assignee'=>'2','due_on'=>'2026-12-01','result_customer'=>'Owner','acceptance_criteria'=>'Done']);
+echo json_encode(['project'=>$p,'task'=>$t,'work'=>$work,'order'=>$order,'review'=>$review,'private'=>$priv],JSON_THROW_ON_ERROR);
