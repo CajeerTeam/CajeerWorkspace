@@ -35,6 +35,7 @@ CajeerWorkspace PHP $version
 
   php bin/workspace init EMAIL "Имя владельца"
   php bin/workspace user:add EMAIL "Имя" ROLE
+  php bin/workspace user:add-reviewer EMAIL "Имя"
   php bin/workspace user:password EMAIL
   php bin/workspace user:disable EMAIL
   php bin/workspace user:enable EMAIL
@@ -354,6 +355,10 @@ try {
                 query($db,'INSERT INTO organization_connections VALUES(?,?)',[$key,$org]);
             });
             echo "Подключение назначено.\n"; break;
+        case 'user:add-reviewer':
+            if($argc!==4)throw new Problem('Формат: user:add-reviewer EMAIL "Имя"');
+            $email=normalizedEmail($argv[2]);$name=word($argv[3],90,'Имя');$hash=passwordHash(passwordInput());
+            atomic($db,function()use($db,$email,$name,$hash){if(query($db,'SELECT 1 FROM users WHERE LOWER(email)=?',[$email])->fetchColumn())throw new Problem('Адрес уже зарегистрирован.',409);insertId($db,'INSERT INTO users(email,name,role,password_hash) VALUES(?,?,?,?)',[$email,$name,'viewer',$hash]);});echo "Внешний пользователь создан без членства в организации.\n";break;
         case 'user:add':
             if ($argc !== 5) throw new Problem('Формат: user:add EMAIL "Имя" ROLE');
             addUser($db,$argv[2],$argv[3],$argv[4],passwordInput());

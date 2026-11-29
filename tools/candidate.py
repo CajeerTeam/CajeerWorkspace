@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release switch for the schema-54 release candidate (POSIX)."""
+"""Offline release switch for the schema-55 release candidate (POSIX)."""
 import argparse
 import fcntl
 import json
@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.9.3', '1.9.4'
-OLD_SCHEMA, SCHEMA = 53, 54
+OLD, NEW = '1.9.4', '1.9.5'
+OLD_SCHEMA, SCHEMA = 54, 55
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -195,6 +195,20 @@ def old_snapshot(folder, backend, data, objects, env):
 
 
 def migrated_matches(before, after):
+    if before.get('schema')!=54 or after.get('schema')!=55: return False
+    if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')): return False
+    old,new=before['tables'],after['tables']
+    added={'portfolio_scenarios','accountant_grants','accountant_reviews'}
+    if set(new)!=set(old)|added or any(new[k]['rows']!=0 for k in added): return False
+    if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'): return False
+    if old['schema_migrations']['rows']!=54 or new['schema_migrations']['rows']!=55: return False
+    a,b=before['sequences'],after['sequences']
+    if isinstance(a,dict):
+        return isinstance(b,dict) and set(b)==set(a)|{'portfolio_scenarios_id_seq','accountant_grants_id_seq','accountant_reviews_id_seq'} and all(b[k]==v for k,v in a.items()) and all(b[k]=={'last_value':1,'is_called':False} for k in set(b)-set(a))
+    return recovery.canonical(a)==recovery.canonical(b)
+
+
+def migrated_53_to_54_matches(before, after):
     if before.get('schema')!=53 or after.get('schema')!=54: return False
     if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')): return False
     old,new=before['tables'],after['tables']
@@ -282,7 +296,7 @@ def switch(root, target, backup, backup_sha, data, objects):
         if target==OLD:
             # Rollback requires the exact pre-upgrade schema and state.
             try: restored=old_snapshot(old_folder,backend,data,objects,env)
-            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of schema 53 using {OLD} recovery tools') from exc
+            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of schema 54 using {OLD} recovery tools') from exc
             require(recovery.canonical(restored)==recovery.canonical(before),'Restored state differs from pre-upgrade backup')
             smoke(old_folder,OLD,env)
             require(recovery.canonical(old_snapshot(old_folder,backend,data,objects,env))==recovery.canonical(before),'Restored state changed')

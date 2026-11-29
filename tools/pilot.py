@@ -19,7 +19,7 @@ GROUPS = {
     'client': ['client_experience_unit.php', 'client_experience_schema.py', 'clients_e2e.py', 'clients_db.php', 'workload_db.php', 'project_management_db.php', 'freelance_db.php', 'preparation_db.php', 'invoice_db.php', 'bank_db.php'],
     'product': ['developer_experience_unit.php', 'preview_ci.py', 'github_db.php', 'project_release_db.php', 'deploy_db.php', 'infra_db.php', 'logs_db.php', 'reliability_db.php', 'delivery_db.php', 'team_lead_db.php', 'capacity_db.php', 'portfolio_db.php', 'service_ops_db.php', 'release_trace_db.php', 'today_db.php', 'connected_db.php', 'catalog_db.php'],
     'oss': ['oss_e2e.py', 'book_db.php', 'engine_db.php', 'lite_db.php', 'editorial_capabilities_unit.php', 'editorial_db.php', 'forum_db.php', 'bots_db.php'],
-    'legal_finance': ['contracts_db.php', 'signing_db.php', 'retention_db.php', 'accounting_db.php', 'financial_books_db.php', 'tax_db.php'],
+    'legal_finance': ['company_unit.php', 'company_schema.py', 'company_db.php', 'contracts_db.php', 'signing_db.php', 'retention_db.php', 'accounting_db.php', 'financial_books_db.php', 'tax_db.php'],
     'assistant': ['assistant_db.php', 'assistant_draft_db.php', 'assistant_ops_db.php'],
     'recovery': ['recovery.py', 'recovery_db.php', 'candidate.py', 'update_install.py', 'update_schedule.py'],
 }

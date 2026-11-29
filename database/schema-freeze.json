@@ -54,6 +54,7 @@
     "database/052.sql": "b835d3c7ec4dcc643f7b2149fc422678785dba3850f891c189b2f1250e6164a2",
     "database/053.sql": "fe6645416d183a484758f7558ae28d9707829857f7094ba22c59234597547b36",
     "database/054.sql": "b7ddf30e74bf05f0efe8f8d8ed669c184cabda916db88e10c4bce4d8f62e633d",
+    "database/055.sql": "53b521cb8043bffdb798466990c9945ab957b2226509f3108c905f611ab1bf87",
     "database/postgresql/001.sql": "229f3c6521910f0906c14a6c471e5174e446829e8deb12278ed8f57e6d35e55e",
     "database/postgresql/002.sql": "13876dfe7d0acf4550bf665320c5738d5b6cc67188f36cf6e26529efd2daa238",
     "database/postgresql/003.sql": "b7045cc63887f2ed67a141280dcc9c6a8d7e77ccfc404d647b8e4a45ce934bbb",
@@ -107,7 +108,8 @@
     "database/postgresql/051.sql": "b9b998d5c49f270d32aab7474df308fd4f970e9e41df996206e795df82a14ab2",
     "database/postgresql/052.sql": "2c8e978b6eb7c084f5e3212f008cfcfc6831c644aa7e7acf6677aa6dcdf0a358",
     "database/postgresql/053.sql": "401a537361f31fcadc4590ed4b4654a16d76d1688afe45d5b8313915acf345a8",
-    "database/postgresql/054.sql": "6c680d2ff22beace5525ec62e85eeba34ad27ac7ce0d155a9196f4aaffefd0c9"
+    "database/postgresql/054.sql": "6c680d2ff22beace5525ec62e85eeba34ad27ac7ce0d155a9196f4aaffefd0c9",
+    "database/postgresql/055.sql": "613d35b7fff9886f3d05d9b23bca44a6d2c0ca87120e1eaed2c46f88f08e0981"
   },
-  "schema": 54
+  "schema": 55
 }

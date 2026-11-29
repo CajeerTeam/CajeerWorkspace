@@ -93,7 +93,7 @@ function todayPage(PDO $db,array $user,mixed $requested,bool $fresh,?string $dat
 function workspaceNavigation(?array $user,bool $emergency=false): array {
 $nav = ['overview'=>'Сегодня','projects'=>'Проекты'];
 if ($user && !empty($user['organization_id'])) {
-    $nav['search']='Поиск'; if(aiEnabled())$nav['assistant']='AI-ассистент'; $nav['notifications']='Напоминания'; if($user['role']==='owner') {$nav['digest']='Сводка владельцу';$nav['portfolio']='Портфель';$nav['capacity']='Ёмкость команд';$nav['reliability']='Надёжность интеграций';}
+    $nav['search']='Поиск'; if(aiEnabled())$nav['assistant']='AI-ассистент'; $nav['notifications']='Напоминания'; if($user['role']==='owner') {$nav['digest']='Сводка владельцу';$nav['portfolio']='Портфель';$nav['company']='Сценарии портфеля';$nav['closeout']='Пакет закрытия';$nav['accountant_grants']='Внешние проверки';$nav['capacity']='Ёмкость команд';$nav['reliability']='Надёжность интеграций';}
     if ($user['role']==='owner') $nav['clients']='Клиенты и заказы';
     if (($user['nav_rights']['finance']??can($user,'finance'))) { $nav['finance']='Финансы'; $nav['payments']='Платежи'; $nav['invoices']='Счета'; $nav['economics']='Экономика'; $nav['approved_acts']='Принятые акты'; }
     if (in_array($user['role'],['owner','accountant'],true)) { $nav['accounting']='Бухгалтерия'; $nav['books']='Финансовые книги'; $nav['bank']='Банк'; $nav['tax']='UK VAT'; }
@@ -103,7 +103,7 @@ if ($user && !empty($user['organization_id'])) {
     if (can($user,'people')) $nav['team']='Команда';
 }
 if ($user && updateAdmin($user)) $nav['workspace_updates']='Обновления Workspace';
-if ($user) { $nav['invite']='Приглашение'; $nav['security']='Безопасность'; }
+if ($user) { $nav['accountant_review']='Мои внешние проверки'; $nav['invite']='Приглашение'; $nav['security']='Безопасность'; }
 if ($user && $emergency) $nav=['security'=>'Безопасность'];
     return $nav;
 }
@@ -111,8 +111,8 @@ if ($user && $emergency) $nav=['security'=>'Безопасность'];
 function workspaceNavGroups(array $nav): array {
     $definitions=[
         'Сегодня'=>['overview'], 'Проекты'=>['projects'], 'Поиск'=>['search'],
-        'Работа'=>['assistant','notifications','digest','portfolio','capacity','clients','team','catalog'],
-        'Бизнес'=>['finance','payments','invoices','economics','approved_acts','accounting','books','bank','tax','documents','contracts','preparation','signing','retention'],
+        'Работа'=>['assistant','notifications','digest','portfolio','company','capacity','clients','team','catalog'],
+        'Бизнес'=>['finance','payments','invoices','economics','approved_acts','closeout','accountant_grants','accountant_review','accounting','books','bank','tax','documents','contracts','preparation','signing','retention'],
         'Управление'=>['connections','logs','bots','incidents','engine','book','forum','lite','editorial','reliability','audit','workspace_updates','invite','security'],
     ];
     $groups=[];foreach($definitions as $label=>$keys){$links=array_intersect_key($nav,array_flip($keys));if($links)$groups[]=['label'=>$label,'links'=>$links];}
@@ -137,6 +137,7 @@ function workspaceProjectSections(array $user,array $project,string $role): arra
     if(roleAllows($role,'work')&&roleAllows($role,'connections'))$add('Работа','lead','Рабочее место тимлида / Review');
     if(aiProjectLinkEnabled($id))$add('Работа','assistant','AI-ассистент проекта');
     if($project['kind']==='oss'&&roleAllows($role,'manage')){$add('Работа','oss','Open-source: triage, публичные вехи и выпуски');$add('Работа','oss_maintenance','Сопровождение OSS');}
+    if($user['role']==='owner')$add('Финансы','closeout','Пакет приёмки и закрытия');
     if(roleAllows($role,'finance'))foreach(['finance','economics','approved_acts','payments','invoices'] as $page)$add('Финансы',$page,PAGE_TITLES[$page]);
     if(roleAllows($role,'legal'))foreach(['documents','contracts','preparation','signing'] as $page)$add('Документы',$page,PAGE_TITLES[$page]);
     if(roleAllows($role,'connections'))foreach(['catalog','logs','incidents','service_ops','github','releases','infrastructure','deployments','engine','book','forum','lite','bots'] as $page)$add('Разработка и эксплуатация',$page,PAGE_TITLES[$page]);

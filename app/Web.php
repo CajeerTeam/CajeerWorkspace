@@ -5,7 +5,7 @@ namespace Workspace;
 
 use PDO;
 
-const PAGE_TITLES = ['catalog'=>'Сервисы и review','object'=>'Связанный объект','history'=>'История проекта','release_trace'=>'След выпуска и эксплуатации','books'=>'Финансовые книги','capacity'=>'Ёмкость команд','project_management'=>'Управление проектом','portfolio'=>'Портфель владельца','service_ops'=>'Эксплуатация и поддержка','lead'=>'Рабочее место тимлида','assistant'=>'AI-ассистент проекта','overview'=>'Сегодня','projects'=>'Проекты','project'=>'Проект','finance'=>'Финансы','documents'=>'Документы','document'=>'История документа','connections'=>'Подключения','team'=>'Команда','login'=>'Вход в Workspace','invite'=>'Принять приглашение','search'=>'Поиск','notifications'=>'Напоминания','digest'=>'Сводка владельцу','audit'=>'Аудит','payments'=>'Согласование платежей','security'=>'Безопасность','task'=>'Задача','workload'=>'Спринты и время','clients'=>'Клиенты и заказы','oss_maintenance'=>'Сопровождение OSS','oss'=>'Open-source workflow','github'=>'GitHub App','delivery'=>'Карточка поставки и QA','releases'=>'Выпуски проекта','infrastructure'=>'Инфраструктура проекта','deployments'=>'Управляемое развёртывание','invoices'=>'Счета и задолженность','accounting'=>'Бухгалтерский журнал','bank'=>'Банковская сверка','economics'=>'Экономика проекта','tax'=>'UK VAT','contracts'=>'Карточки договоров','preparation'=>'Подготовка документов','approved_acts'=>'Согласованные акты','signing'=>'Подписание и архив','retention'=>'Хранение и выдача','engine'=>'Сайты и публикации Engine','book'=>'Книги и документация','forum'=>'Обсуждения Forum','lite'=>'Сайты EngineLite','editorial'=>'Редакторские выпуски','logs'=>'Журналы Logs','bots'=>'Доставка Bots','incidents'=>'Инциденты и дежурства','reliability'=>'Надёжность интеграций'];
+const PAGE_TITLES = ['company'=>'Сценарии портфеля','closeout'=>'Пакет закрытия','accountant_grants'=>'Внешние проверки','catalog'=>'Сервисы и review','object'=>'Связанный объект','history'=>'История проекта','release_trace'=>'След выпуска и эксплуатации','books'=>'Финансовые книги','capacity'=>'Ёмкость команд','project_management'=>'Управление проектом','portfolio'=>'Портфель владельца','service_ops'=>'Эксплуатация и поддержка','lead'=>'Рабочее место тимлида','assistant'=>'AI-ассистент проекта','overview'=>'Сегодня','projects'=>'Проекты','project'=>'Проект','finance'=>'Финансы','documents'=>'Документы','document'=>'История документа','connections'=>'Подключения','team'=>'Команда','login'=>'Вход в Workspace','invite'=>'Принять приглашение','search'=>'Поиск','notifications'=>'Напоминания','digest'=>'Сводка владельцу','audit'=>'Аудит','payments'=>'Согласование платежей','security'=>'Безопасность','task'=>'Задача','workload'=>'Спринты и время','clients'=>'Клиенты и заказы','oss_maintenance'=>'Сопровождение OSS','oss'=>'Open-source workflow','github'=>'GitHub App','delivery'=>'Карточка поставки и QA','releases'=>'Выпуски проекта','infrastructure'=>'Инфраструктура проекта','deployments'=>'Управляемое развёртывание','invoices'=>'Счета и задолженность','accounting'=>'Бухгалтерский журнал','bank'=>'Банковская сверка','economics'=>'Экономика проекта','tax'=>'UK VAT','contracts'=>'Карточки договоров','preparation'=>'Подготовка документов','approved_acts'=>'Согласованные акты','signing'=>'Подписание и архив','retention'=>'Хранение и выдача','engine'=>'Сайты и публикации Engine','book'=>'Книги и документация','forum'=>'Обсуждения Forum','lite'=>'Сайты EngineLite','editorial'=>'Редакторские выпуски','logs'=>'Журналы Logs','bots'=>'Доставка Bots','incidents'=>'Инциденты и дежурства','reliability'=>'Надёжность интеграций'];
 const PAGE_RIGHTS = ['catalog'=>'connections','release_trace'=>'connections','portfolio'=>'finance','service_ops'=>'connections','finance'=>'finance','export'=>'finance','documents'=>'legal','document'=>'legal','download'=>'legal','connections'=>'connections','team'=>'people','audit'=>'audit','payments'=>'finance','invoices'=>'finance','economics'=>'finance','tax.print'=>'finance','contracts'=>'legal','preparation'=>'legal','prep.print'=>'legal','approved_acts'=>'finance','prep.act'=>'finance','signing'=>'legal','sign.download'=>'legal','retention'=>'legal','engine'=>'connections','book'=>'connections','book.export'=>'connections','forum'=>'connections','lite'=>'connections','editorial'=>'connections','logs'=>'connections','logs.export'=>'connections','bots'=>'connections','incidents'=>'connections'];
 
 function h(mixed $value): string {
@@ -178,10 +178,17 @@ function handlePost(PDO $db, ?array $user): never {
             throw new Problem('Организация требует вход через SkiF4er ID.',403);
         }
         unset($_SESSION['oidc_tx'],$_SESSION['ai_draft']); $_SESSION['org']=$u['organization_id']; unset($_SESSION['oss_token'],$_SESSION['invite_token'],$_SESSION['guest_token'],$_SESSION['guest_token_project'],$_SESSION['client_token'],$_SESSION['client_token_order'],$_SESSION['retention_link']); $_SESSION['csrf']=bin2hex(random_bytes(32)); go('overview'); }
+    if($act==='company.review'){accountantSubmit($db,$user,numberId($_POST['id']??0),$_POST);go('accountant_review',['id'=>numberId($_POST['id'])]);}
     $user=organizationUser($db,$user);
     $key = word($_POST['request_key'] ?? '',32,'Форма');
     $projectId = static fn() => numberId($_POST['project_id'] ?? 0);
     switch ($act) {
+        case 'company.approve': $id=companyApprove($db,$user,$key,$_POST);go('company',['snapshot'=>$id]);
+        case 'company.grant': accountantIssue($db,$user,$key,$_POST);go('accountant_grants');
+        case 'company.revoke': accountantRevoke($db,$user,numberId($_POST['id']??0));go('accountant_grants');
+        case 'company.closeout':
+            $pid=$projectId();$package=companyClosePackage($db,$user,$pid);if(!hash_equals($package['sha256'],(string)($_POST['fingerprint']??'')))throw new Problem('Пакет изменился. Проверьте заново.',409);
+            $bytes=companyJson($package);header('Content-Type: application/json');header('Content-Disposition: attachment; filename="project-'.$pid.'-closeout.json"');echo $bytes;exit;
         case 'catalog.save': case 'catalog.attach': case 'catalog.shift': case 'catalog.review':
             $pid=$projectId();$sid=$act==='catalog.review'?null:optionalId($_POST['id']??'');
             if($act==='catalog.save')$sid=catalogSave($db,$user,$pid,$key,$_POST);
@@ -558,7 +565,13 @@ function dispatch(PDO $db, ?array $user, string $page): void {
         pageView('login',PAGE_TITLES['login']); return;
     }
     if ($page === 'login') go('overview');
-    if (empty($user['organization_id'])) go('invite');
+    if ($page==='accountant_review') {
+        if(!mfaFresh())go('security');$id=optionalId($_GET['id']??'');
+        if($id!==null)$data=accountantPage($db,$user,$id);else{
+            $availableGrants=[];foreach(query($db,'SELECT id FROM accountant_grants WHERE reviewer_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY id DESC',[$user['id'],time()])->fetchAll(PDO::FETCH_COLUMN) as $gid){try{$g=accountantGrant($db,$user,(int)$gid);$availableGrants[]=['id'=>$g['id'],'name'=>$g['entity_name'],'starts_on'=>$g['starts_on'],'ends_on'=>$g['ends_on']];}catch(Problem $e){if(!in_array($e->status,[403,404],true))throw $e;}}$data=compact('availableGrants');
+        }pageView('accountant_review','Внешняя проверка финансовой книги',$user,$data);return;
+    }
+    if (empty($user['organization_id'])) {if($page==='overview')go('accountant_review');go('invite');}
     $user=organizationUser($db,$user);
     if ($page==='workspace_updates') { if (!updateAdmin($user)) throw new Problem('Нет доступа к обновлениям установки.',403); $report=mfaFresh()?updateStoredReport(schemaVersion($db)):null; pageView('workspace_updates','Обновления Workspace',$user,['report'=>$report]); return; }
     [$scope,$scopeArgs]=projectScope($db,$user);
@@ -657,6 +670,9 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             $data=capacityPage($db,$user,weekStart($_GET['week']??capacityCurrentWeek()));break;
         case 'project_management':
             $data=pmPage($db,$user,numberId($_GET['project']??0));break;
+        case 'company': $data=companyPortfolioPage($db,$user,$_GET);break;
+        case 'accountant_grants': $data=accountantAdminPage($db,$user);break;
+        case 'closeout': $u=portfolioOwner($db,$user);$options=rightProjects($db,$u,'finance');$package=$projectId===null?null:companyClosePackage($db,$u,$projectId);$data=compact('options','projectId','package');break;
         case 'portfolio':
             $data=portfolioPage($db,$user,$projectId,econMonth($_GET['month']??gmdate('Y-m')),calendarDate($_GET['horizon']??gmdate('Y-m-d',time()+90*86400)),optionalId($_GET['before']??''));break;
         case 'economics':
