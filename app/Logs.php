@@ -81,7 +81,7 @@ function logsAudit(PDO $db,array $u,?int $project,string $event,int $object): vo
  if($project===null||!isset(LOG_EVENTS[$event]))return;$b=logsBinding($db,$project);if(!$b||!(int)$b['active'])return;
  $release=$env=$host=null;
  if(str_starts_with($event,'release.'))$release=$object;
- elseif(str_starts_with($event,'deploy.')){$r=query($db,'SELECT d.release_id,e.kind,s.host_id FROM deployments d JOIN infra_sites s ON s.id=d.site_id JOIN infra_environments e ON e.id=s.environment_id WHERE d.id=? AND d.project_id=?',[$object,$project])->fetch();if(!$r)return;$release=(int)$r['release_id'];$env=$r['kind'];$host=(int)$r['host_id'];}
+ elseif(str_starts_with($event,'deploy.')){$r=query($db,'SELECT release_id,site_id,target_snapshot FROM deployments WHERE id=? AND project_id=?',[$object,$project])->fetch();if(!$r)return;$t=json_decode($r['target_snapshot'],true);if(!is_array($t)||(int)($t['project_id']??0)!==$project||(int)($t['site_id']??0)!==(int)$r['site_id']||!in_array($t['kind']??null,['dev','staging','prod'],true)||(int)($t['host_id']??0)<1)return;$release=(int)$r['release_id'];$env=$t['kind'];$host=(int)$t['host_id'];}
  elseif(str_starts_with($event,'bots.')){$r=query($db,'SELECT release_id FROM bots_messages WHERE id=? AND project_id=?',[$object,$project])->fetch();if(!$r)return;$release=$r['release_id']===null?null:(int)$r['release_id'];}
  elseif(str_starts_with($event,'editorial.')){$r=query($db,'SELECT release_id FROM editorial_releases WHERE id=? AND project_id=?',[$object,$project])->fetch();if(!$r)return;$release=(int)$r['release_id'];}
  logsEnqueue($db,(int)$u['organization_id'],$project,$event,$object,$env,$release,$host);
@@ -120,7 +120,7 @@ function logsTick(PDO $db,int $limit=10,?callable $transport=null): array {
    $remote=logsUuid($response['event_ids'][0]);$state='delivered';$code='';
   }catch(Problem $e){$code=in_array($e->status,[400,401,403,404,409,413,415,422],true)?'rejected_'.$e->status:'temporary';if(!$attempted&&$e->status===409)$code='preflight_409';if(in_array($e->status,[400,409,413,415,422],true))$state='failed';}catch(\Throwable){$code='temporary';}
   if($state==='pending'&&(int)$r['attempts']>=REL_BUDGET){$state='failed';$code='retry_budget';}
-  $saved=atomic($db,function()use($db,$r,$state,$code,$remote){$delay=min(1800,15*(2**min(7,(int)$r['attempts'])));$n=query($db,'UPDATE logs_outbox SET state=?,claim=NULL,lease_until=NULL,remote_event=?,error_code=?,available_at=? WHERE id=? AND claim=?',[$state,$remote,$code,time()+$delay,$r['id'],$r['claim']])->rowCount();if($n)relOutcome($db,(int)$r['project_id'],'logs',(int)$r['id'],match($state){'delivered'=>'recovered','failed'=>'dead',default=>'retry'},$code?:'verified');return $n;});
+  $saved=atomic($db,function()use($db,$r,$state,$code,$remote){$delay=min(1800,15*(2**min(7,(int)$r['attempts'])));$n=query($db,'UPDATE logs_outbox SET state=?,claim=NULL,lease_until=NULL,remote_event=?,error_code=?,available_at=? WHERE id=? AND claim=?',[$state,$remote,$code,time()+$delay,$r['id'],$r['claim']])->rowCount();if($n){$project=(int)$r['project_id'];$object=(int)$r['id'];if($state==='delivered'&&relFailures($db,$project,'logs',$object)===0)relJournal($db,$project,'logs',$object,'recovered','verified');else relOutcome($db,$project,'logs',$object,match($state){'delivered'=>'recovered','failed'=>'dead',default=>'retry'},$code?:'verified');}return $n;});
   if($saved)$report[$state==='pending'?'retry':$state]++;
  }return $report;
 }

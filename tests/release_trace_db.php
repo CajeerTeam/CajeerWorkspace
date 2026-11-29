@@ -30,11 +30,52 @@ $failed=tracePage($db,$dev,$p,$rid,$second);gcheck(count($failed['traceIncidents
 gcheck(tracePage($db,$dev,$p,$rid,$dep,'github',$app)['traceLive']['state']==='matched','live github');$f->wrongAsset=true;gcheck(tracePage($db,$dev,$p,$rid,$dep,'github',$app)['traceLive']['state']==='not_verified','asset drift');$f->wrongAsset=false;
 logsTick($db,100,$logs);$result=tracePage($db,$dev,$p,$rid,$dep,'logs',null,$logs);gcheck(count($result['traceLive']['rows'])===3&&count(array_filter($result['traceLive']['rows'],fn($x)=>$x['local_receipt']))===3,'exact scoped logs and matching receipts');gcheck(json_decode($lastQuery['context'],true)===['environment'=>'prod','release_id'=>$rid,'workspace_object'=>$dep,'host_id'=>$host],'exact remote filters');
 ob_start();pageView('release_trace','Trace',$dev,$result);$html=ob_get_clean();gcheck(str_contains($html,'one.example.test')&&str_contains($html,'deploy.succeeded')&&!str_contains($html,'sample-cookie'),'render');
+if(defined(__NAMESPACE__.'\\ECOSYSTEM_REGRESSION')){
+    $service=catalogSave($db,$owner,$p,gkey(),['name'=>'Release service','owner_id'=>1,'backup_id'=>2,'oncall_id'=>1,'runbook'=>'Check release trace']);
+    catalogAttach($db,$owner,$p,gkey(),$service,1,$sites[0]);
+    catalogAttach($db,$owner,$p,gkey(),$service,2,$sites[1]);
+    query($db,'UPDATE github_repositories SET checked_at=?,last_error=? WHERE id=?',[time(),'',$repo]);
+    $by=[];foreach(ecosystemService($db,$owner,$p,$service,time()) as $row)$by[$row['provider']][]=$row;
+    gcheck(count($by)===9,'all nine providers in service projection');
+    gcheck($by['github'][0]['state']==='confirmed','repository operation');
+    gcheck($by['aapanel'][0]['state']==='confirmed'&&$by['servers'][0]['state']==='confirmed','inventory observations');
+    gcheck($by['logs'][0]['confirmed_at']!==null&&$by['logs'][0]['queue']['pending']===0,'real log receipt timestamp and queue');
+    foreach(['engine','book','forum','lite','bots'] as $type)gcheck($by[$type][0]['state']==='unbound',$type.' not falsely confirmed');
+    $now=time();$cfg=json_decode(file_get_contents($dir.'/connections.json'),true);$cfg+=['engine'=>['base_url'=>'https://engine.example.test','installed_version'=>'2.1.0','secret_env'=>'WORKSPACE_TRACE_ENGINE'],'book'=>['base_url'=>'https://book.example.test','installed_version'=>'1.2.0'],'forum'=>['base_url'=>'https://forum.example.test','installed_version'=>'1.6.0'],'bots'=>['base_url'=>'https://bots.example.test']];file_put_contents($dir.'/connections.json',json_encode($cfg));$cfg=connections();
+    foreach(['engine','book','forum','bots'] as $type)query($db,'INSERT INTO project_connections(project_id,connection_key) VALUES(?,?)',[$p,$type]);
+    addUser($db,'review@example.test','Reviewer','developer','sample-password-only');
+    $hash=str_repeat('a',64);
+    $engine=insertId($db,'INSERT INTO engine_sites(organization_id,project_id,connection_key,target_hash,config_hash,name,created_by,created_at) VALUES(1,?,?,?,?,?,1,?)',[$p,'engine',hash('sha256','https://engine.example.test'),$cfg['engine']['hash'],'Engine',$now]);
+    query($db,"INSERT INTO engine_publications(project_id,site_id,content_type,entry_id,revision,snapshot,snapshot_hash,state,created_by,created_at,updated_at,result_revision) VALUES(?,?, 'page','1',1,'{}',?,'published',1,?,?,2)",[$p,$engine,$hash,$now-20,$now-10]);
+    $book=insertId($db,'INSERT INTO book_sources(organization_id,project_id,connection_key,config_hash,scope,name,created_by,created_at) VALUES(1,?,?,?,?,?,1,?)',[$p,'book',$cfg['book']['hash'],'handbook/1.0','Book',$now]);
+    query($db,"INSERT INTO book_editions(project_id,source_id,title,snapshot,snapshot_hash,selection_hash,author_id,reviewer_a,reviewer_b,request_key,created_at) VALUES(?,?,'Docs','{}',?,?,1,2,3,?,?)",[$p,$book,$hash,$hash,gkey(),$now]);
+    putenv('WORKSPACE_FORUM_IDENTITIES='.$dir.'/forum.json');putenv('WORKSPACE_FORUM_TRACE=sample-forum-token-1234567');file_put_contents($dir.'/forum.json',json_encode(['forum'=>['1:1'=>['user_id'=>$rp,'token_env'=>'WORKSPACE_FORUM_TRACE']]]));
+    $forum=insertId($db,'INSERT INTO forum_sources(organization_id,project_id,connection_key,config_hash,board_id,created_by,created_at) VALUES(1,?,?,?,?,1,?)',[$p,'forum',$cfg['forum']['hash'],$rs,$now]);
+    $topic=insertId($db,"INSERT INTO forum_topics(project_id,source_id,task_id,thread_id,state,actor_id,forum_actor,created_at) VALUES(?,?,?,?,'linked',1,?,?)",[$p,$forum,$task,$eid,$rp,$now]);
+    query($db,"INSERT INTO forum_operations(project_id,source_id,topic_id,actor_id,forum_actor,request_key,operation,payload_hash,state,created_at,updated_at) VALUES(?,?,?,1,?,?,'reply',?,'accepted',?,?)",[$p,$forum,$topic,$rp,gkey(),$hash,$now,$now]);
+    putenv('WORKSPACE_LITE_TARGETS='.$dir.'/lite.json');file_put_contents($dir.'/lite.json',json_encode(['site'=>['root'=>$dir.'/lite','organization_id'=>1,'project_id'=>$p,'origin'=>'https://lite.example.test','version'=>'1.6.0']]));chmod($dir.'/lite.json',0600);
+    $lite=liteBind($db,$owner,$p,'site','Lite');query($db,"UPDATE lite_sites SET inspected_at=?,site_hash=?,catalog='[]' WHERE id=?",[$now,$hash,$lite]);
+    putenv('WORKSPACE_BOTS_TARGETS='.$dir.'/bots.json');file_put_contents($dir.'/bots.json',json_encode(['1:'.$p=>['origin'=>'https://bots.example.test','community_id'=>'community','account_id'=>'account','provider'=>'vk','channel_id'=>'123','credential_id'=>'credential','token_env'=>'WORKSPACE_TRACE_BOTS']]));
+    $bots=botsConfig(1,$p);query($db,"INSERT INTO bots_bindings(project_id,organization_id,origin,community_id,account_id,provider,channel_id,credential_id,identity_hash,active,updated_at) VALUES(?,1,?,?,?,?,?,?,?,1,?)",[$p,$bots['origin'],$bots['community_id'],$bots['account_id'],$bots['provider'],$bots['channel_id'],$bots['credential_id'],$bots['identity_hash'],$now]);
+    query($db,"INSERT INTO bots_messages(project_id,organization_id,request_key,remote_id,identity_hash,target_revision,message,message_hash,preview_hash,creator_id,available_at,created_at,updated_at,state,provider_message_id) VALUES(?,1,?,?,?,?,?,?,?,1,?,?,?,'sent','123')",[$p,gkey(),'workspace-'.gkey(),$bots['identity_hash'],'revision','private message',$hash,$hash,$now,$now,$now]);
+    foreach(['engine','book','forum','bots'] as $type)query($db,"INSERT INTO connection_checks(connection_key,target_hash,checked_at,ok,summary,transition,observed_version,version_source) VALUES(?,?,?,1,'ok','initial','1.2.3','readiness')",[$type,$cfg[$type]['hash'],$now]);
+    $by=[];foreach(ecosystemService($db,$owner,$p,$service,$now) as $row)$by[$row['provider']][]=$row;
+    foreach(['engine','book','forum','lite','bots'] as $type)gcheck($by[$type][0]['state']==='confirmed'&&$by[$type][0]['version']!==null,$type.' persisted evidence');
+    $devRows=ecosystemService($db,$dev,$p,$service,$now);gcheck(array_values(array_filter($devRows,fn($x)=>$x['provider']==='forum'))[0]['state']==='blocked','personal forum scope');
+    query($db,"INSERT INTO connection_checks(connection_key,target_hash,checked_at,ok,summary,transition) VALUES(?,?,?,0,'offline','down')",['engine',$cfg['engine']['hash'],$now]);
+    $down=array_values(array_filter(ecosystemService($db,$owner,$p,$service,$now),fn($x)=>$x['provider']==='engine'))[0];gcheck($down['state']==='unavailable'&&$down['confirmed_at']===$now-10&&$down['version']==='1.2.3','outage preserves last evidence');
+    query($db,"UPDATE github_repositories SET checked_at=? WHERE id=?",[$now-901,$repo]);$stale=ecosystemService($db,$owner,$p,$service,$now)[0];gcheck($stale['state']==='stale','stale github');
+    query($db,"UPDATE github_repositories SET checked_at=? WHERE id=?",[$now,$repo]);
+    $jobs=ecosystemDeployments($db,$owner,$p,$service);gcheck(count($jobs)===2&&$jobs[0]['correlation']===$result['traceCorrelation']&&$jobs[1]['correlation']===$result['traceCorrelation'],'same correlation for both jobs');
+    gcheck($failed['traceIncidents'][0]['correlation_confirmed']&&incidentPage($db,$dev,$p,['id'=>$iid])['incidentCorrelation']===$result['traceCorrelation'],'incident shares correlation');
+    $page=catalogPage($db,$owner,$p,$service,time());gcheck(isset($page['services'][0]['ecosystem']),'card loaded');
+    gdeny(fn()=>ecosystemService($db,$dev,$other,$service,time()),404,'cross project card');
+}
 $new=deploymentCreate($db,$owner,$p,gkey(),$in);gcheck(!tracePage($db,$dev,$p,$rid,$dep)['traceCurrent'],'new job invalidates prior latest');deploymentCancel($db,$owner,$p,$new);gcheck(tracePage($db,$dev,$p,$rid,$dep)['traceCurrent'],'cancelled newer job does not hide latest managed attempt');
 query($db,'UPDATE infra_observations SET success_at=? WHERE host_id=?',[time()-901,$host]);gcheck(tracePage($db,$dev,$p,$rid,$dep)['traceInventory']['aapanel']['state']==='unavailable','expired inventory');
 gdeny(fn()=>tracePage($db,$dev,$other,$rid,$dep),404,'cross project');gdeny(fn()=>tracePage($db,$dev,$p,$rid,999999),404,'unknown job');
 $_SESSION['mfa_at']=time()-301;gdeny(fn()=>tracePage($db,$dev,$p,$rid,$dep),403,'MFA');$_SESSION['mfa_at']=time();query($db,'UPDATE github_repositories SET active=0 WHERE id=?',[$repo]);gcheck(!tracePage($db,$dev,$p,$rid,$dep)['traceCurrent'],'disabled repository');
 changeMembership($db,$owner,'project',$p,2,false);gdeny(fn()=>tracePage($db,$dev,$p,$rid,$dep),404,'revoked access');
-if(in_array('--postgres',$argv,true)){$report=migrateToPostgres($dir.'/source.sqlite');$pg=postgresConnect();gcheck(count(tracePage($pg,$owner,$p,$rid,$second)['traceIncidents'])===1,'Postgres trace');$pg=null;}
+if(in_array('--postgres',$argv,true)){$report=migrateToPostgres($dir.'/source.sqlite');$pg=postgresConnect();gcheck(count(tracePage($pg,$owner,$p,$rid,$second)['traceIncidents'])===1,'Postgres trace');if(defined(__NAMESPACE__.'\\ECOSYSTEM_REGRESSION'))gcheck(count(ecosystemService($pg,$owner,$p,$service,time()))>=9,'Postgres service card');$pg=null;}
 echo "OK · $gh_checks release trace DB checks\n";
 }finally{$db=null;traceClean($dir);}

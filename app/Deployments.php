@@ -50,6 +50,7 @@ function deploymentPage(PDO $db,array $user,int $project): array {
     $sites=[];if(roleAllows(projectRole($db,$u,$project),'operations'))foreach(query($db,"SELECT s.id,s.site_name,e.kind FROM infra_sites s JOIN infra_environments e ON e.id=s.environment_id JOIN infra_operation_owners o ON o.host_id=s.host_id AND o.operation='site.deploy' WHERE s.project_id=? AND o.responsible_id=? ORDER BY s.id",[$project,$u['id']])->fetchAll() as $s)$sites[$s['id']]=$s['kind'].' · '.$s['site_name'];
     $releases=array_column(query($db,"SELECT id,tag FROM project_releases WHERE project_id=? AND state='confirmed' ORDER BY id DESC LIMIT 100",[$project])->fetchAll(),'tag','id');
     $rows=query($db,'SELECT d.*,r.tag,r.commit_sha,s.site_name,u.name actor_name FROM deployments d JOIN project_releases r ON r.id=d.release_id JOIN infra_sites s ON s.id=d.site_id JOIN users u ON u.id=d.actor_id WHERE d.project_id=? ORDER BY d.id DESC LIMIT 100',[$project])->fetchAll();
+    foreach($rows as &$row)$row['correlation']=ecosystemCorrelation($db,$project,(int)$row['release_id']);unset($row);
     return ['project'=>$p,'deploymentSites'=>$sites,'deploymentReleases'=>$releases,'deployments'=>$rows,'deploymentUser'=>$u,'deploymentOperate'=>roleAllows(projectRole($db,$u,$project),'operations')];
 }
 // CLI only. A trusted host has a local target allowlist; no browser-supplied paths or commands.

@@ -60,7 +60,7 @@ function traceLocal(PDO $db,array $user,int $p,int $rid,?int $job): array {
     $repo=null;$e=null;try{$confirmed=deploymentRelease($db,$p,$rid);$repo=releaseRepo($db,$confirmed);$e=json_decode($confirmed['evidence'],true,64,JSON_THROW_ON_ERROR);if(!isset($e['ref'],$e['release']['id'],$e['artifact']['id'])||($e['repository_id']??null)!==(int)$repo['repository_id']||($e['tag']??null)!==$r['tag']||($e['ref']['commit_sha']??null)!==$r['commit_sha'])$e=null;}catch(Problem){}
     $jobs=query($db,'SELECT d.id,d.site_id,d.state,d.finished_at,s.site_name,e.kind FROM deployments d JOIN infra_sites s ON s.id=d.site_id AND s.project_id=d.project_id JOIN infra_environments e ON e.id=s.environment_id AND e.project_id=s.project_id WHERE d.project_id=? AND d.release_id=? ORDER BY d.id DESC LIMIT 101',[$p,$rid])->fetchAll();
     $more=count($jobs)>100;$jobs=array_slice($jobs,0,100);$job??=isset($jobs[0])?(int)$jobs[0]['id']:null;
-    $data=['project'=>$project,'traceRelease'=>$release,'traceRepository'=>$repo?['full_name'=>$repo['full_name'],'repository_id'=>(int)$repo['repository_id']]:null,'traceGithubEvidence'=>$e?['ref'=>$e['ref'],'release'=>$e['release'],'artifact'=>$e['artifact'],'ci_count'=>count($e['ci']['checks']??[])]:null,'traceJobs'=>$jobs,'traceJobsMore'=>$more,'traceJob'=>null,'traceTarget'=>null,'traceCurrent'=>false,'traceInventory'=>[],'traceLogs'=>[],'traceLogsMore'=>false,'traceBinding'=>false,'traceIncidents'=>[],'traceIncidentsMore'=>false,'traceService'=>null,'traceContextIncidents'=>[],'traceContextMore'=>false,'traceObservedAt'=>time(),'traceLive'=>null];
+    $data=['project'=>$project,'traceRelease'=>$release,'traceRepository'=>$repo?['full_name'=>$repo['full_name'],'repository_id'=>(int)$repo['repository_id']]:null,'traceGithubEvidence'=>$e?['ref'=>$e['ref'],'release'=>$e['release'],'artifact'=>$e['artifact'],'ci_count'=>count($e['ci']['checks']??[])]:null,'traceJobs'=>$jobs,'traceJobsMore'=>$more,'traceJob'=>null,'traceTarget'=>null,'traceCurrent'=>false,'traceInventory'=>[],'traceLogs'=>[],'traceLogsMore'=>false,'traceBinding'=>false,'traceIncidents'=>[],'traceIncidentsMore'=>false,'traceService'=>null,'traceContextIncidents'=>[],'traceContextMore'=>false,'traceObservedAt'=>time(),'traceLive'=>null,'traceCorrelation'=>ecosystemCorrelation($db,$p,$rid)];
     if($job===null)return $data;
     $d=entity($db,'SELECT * FROM deployments WHERE project_id=? AND release_id=? AND id=?',[$p,$rid,$job]);
     $target=json_decode($d['target_snapshot'],true,32,JSON_THROW_ON_ERROR);
@@ -82,14 +82,14 @@ function traceLocal(PDO $db,array $user,int $p,int $rid,?int $job): array {
     $b=logsBinding($db,$p);if($b&&(int)$b['active']&&(int)$b['organization_id']===(int)$u['organization_id']){
         try{logsBoundConfig($b);$data['traceBinding']=true;}catch(Problem){}
         if($data['traceBinding']){
-            $rows=query($db,"SELECT event_key AS request_id,correlation_id,event,created_at,state,remote_event,object_id,release_id,environment,host_id FROM logs_outbox WHERE project_id=? AND organization_id=? AND release_id=? AND object_id=? AND host_id=? AND environment=? AND event LIKE 'deploy.%' AND expires_at>? ORDER BY id DESC LIMIT 101",[$p,$u['organization_id'],$rid,$job,$target['host_id'],$target['kind'],time()])->fetchAll();
+            $rows=query($db,"SELECT event_key AS request_id,correlation_id,event,created_at,state,remote_event,object_id,release_id,environment,host_id FROM logs_outbox WHERE project_id=? AND organization_id=? AND release_id=? AND object_id=? AND host_id=? AND environment=? AND correlation_id=? AND event LIKE 'deploy.%' AND expires_at>? ORDER BY id DESC LIMIT 101",[$p,$u['organization_id'],$rid,$job,$target['host_id'],$target['kind'],$data['traceCorrelation'],time()])->fetchAll();
             $data['traceLogsMore']=count($rows)>100;$data['traceLogs']=array_slice($rows,0,100);
         }
     }
     // The exact deployment link is distinguished from contextual incidents on the same site.
     $rows=query($db,"SELECT i.* FROM incidents i WHERE i.project_id=? AND i.organization_id=? AND i.source='logs' AND i.release_id=? AND i.object_id=? AND i.environment=? AND i.condition_code IN ('deploy.failed','deploy.recovery_required') ORDER BY i.id DESC LIMIT 101",[$p,$u['organization_id'],$rid,$job,$target['kind']])->fetchAll();
     $data['traceIncidentsMore']=count($rows)>100;
-    foreach(array_slice($rows,0,100) as $i){$signals=query($db,'SELECT evidence FROM incident_signals WHERE project_id=? AND incident_id=? ORDER BY id DESC LIMIT 100',[$p,$i['id']])->fetchAll();foreach($signals as $s){$ev=json_decode($s['evidence'],true,16,JSON_THROW_ON_ERROR);if(is_array($ev)&&traceIncidentMatches($i,$d,$target,$ev)){$data['traceIncidents'][]=array_intersect_key($i,array_flip(['id','state','severity','condition_code','detected_at','resolved_at']));break;}}}
+    foreach(array_slice($rows,0,100) as $i){$signals=query($db,'SELECT evidence FROM incident_signals WHERE project_id=? AND incident_id=? ORDER BY id DESC LIMIT 100',[$p,$i['id']])->fetchAll();foreach($signals as $s){$ev=json_decode($s['evidence'],true,16,JSON_THROW_ON_ERROR);if(is_array($ev)&&traceIncidentMatches($i,$d,$target,$ev)){if(isset($ev['correlation_id'])&&$ev['correlation_id']!==$data['traceCorrelation'])continue;$data['traceIncidents'][]=array_intersect_key($i,array_flip(['id','state','severity','condition_code','detected_at','resolved_at']))+['correlation_confirmed'=>isset($ev['correlation_id'])&&$ev['correlation_id']===$data['traceCorrelation']];break;}}}
     if($identity===$target){
         $data['traceService']=query($db,'SELECT id,name FROM ops_services WHERE project_id=? AND site_id=?',[$p,$d['site_id']])->fetch()?:null;
         $rows=query($db,"SELECT id,state,severity,condition_code,detected_at,resolved_at FROM incidents WHERE project_id=? AND organization_id=? AND source IN ('aapanel','servers') AND object_id=? AND environment=? ORDER BY id DESC LIMIT 101",[$p,$u['organization_id'],$d['site_id'],$target['kind']])->fetchAll();$data['traceContextMore']=count($rows)>100;$data['traceContextIncidents']=array_slice($rows,0,100);
@@ -108,7 +108,7 @@ function tracePage(PDO $db,array $user,int $p,int $rid,?int $job,string $source=
             $read=static function(string $path)use($app,$access,$start):array{if(microtime(true)-$start>35||time()>=$access['expires']-30)throw new Problem('Лимит времени проверки.',503);return $app->releaseRead($access,$path);};
             $live=['source'=>$source]+traceGithubRead($read,$r,$e);
         }elseif($job!==null&&$data['traceBinding']){
-            $b=logsBinding($db,$p);$t=$data['traceTarget'];$trace=logsCorrelation($b,$rid,$t['kind'],'');$rows=logsProjectRows($db,$u,$p,['release'=>$rid,'environment'=>$t['kind'],'trace'=>$trace,'days'=>min(7,(int)$b['retention_days']),'job'=>$job],$transport);
+            $b=logsBinding($db,$p);$t=$data['traceTarget'];$trace=$data['traceCorrelation'];if($trace===null)throw new Problem('Нет идентификатора корреляции.',409);$rows=logsProjectRows($db,$u,$p,['release'=>$rid,'environment'=>$t['kind'],'trace'=>$trace,'days'=>min(7,(int)$b['retention_days']),'job'=>$job],$transport);
             $safe=[];foreach($rows['rows'] as $x)if(traceLogMatches($x,$data['traceJob'],$t)){$x['local_receipt']=false;foreach($data['traceLogs'] as $receipt)if(traceReceiptMatches($x,$receipt)){$x['local_receipt']=true;break;}$safe[]=$x;}
             $live=['source'=>$source,'state'=>'observed','observed_at'=>time(),'rows'=>$safe,'more'=>$rows['more'],'days'=>$rows['effective_days']];
         }
@@ -116,7 +116,7 @@ function tracePage(PDO $db,array $user,int $p,int $rid,?int $job,string $source=
     // No DB write transaction is held during external calls. Re-read all local evidence and reject stale responses.
     if(!mfaFresh())throw new Problem('Подтвердите второй фактор повторно.',403);
     $fresh=atomic($db,fn()=>traceLocal($db,$user,$p,$rid,$job));
-    foreach(['traceRelease','traceRepository','traceGithubEvidence','traceJob','traceTarget','traceCurrent','traceBinding'] as $k)if($fresh[$k]!==$data[$k])throw new Problem('Связь выпуска изменилась во время проверки. Повторите запрос.',409);
+    foreach(['traceRelease','traceRepository','traceGithubEvidence','traceJob','traceTarget','traceCurrent','traceBinding','traceCorrelation'] as $k)if($fresh[$k]!==$data[$k])throw new Problem('Связь выпуска изменилась во время проверки. Повторите запрос.',409);
     if($source==='logs'&&$fresh['traceLogs']!==$data['traceLogs'])throw new Problem('Журнал изменился во время проверки. Повторите запрос.',409);
     $fresh['traceLive']=$live;return $fresh;
 }
