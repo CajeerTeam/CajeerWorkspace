@@ -67,6 +67,7 @@ CajeerWorkspace PHP $version
   php bin/workspace retention:cleanup ORG_ID OWNER_ID [LIMIT]
   php bin/workspace retention:objects ORG_ID OWNER_ID [LIMIT] [MIN_BYTES]
   php bin/workspace doctor
+  python3 tools/market_watch.py --limit 6
   php bin/workspace upgrade [/абсолютный/путь/к/копии.sqlite]
   php bin/workspace migrations
   php bin/workspace sync [подключение]
@@ -200,6 +201,16 @@ try {
     }
     $db = database();
     switch ($command) {
+        case 'market:claim':
+            if($argc!==2) throw new Problem('market:claim не принимает параметры.');
+            echo json_encode(marketClaim($db,time()),JSON_THROW_ON_ERROR),"\n";break;
+        case 'market:finish':
+            if($argc!==2) throw new Problem('Передайте результат через stdin.');
+            $raw=stream_get_contents(STDIN,524289);
+            if($raw===false||strlen($raw)>524288) throw new Problem('Слишком большой результат.');
+            $observation=json_decode($raw,true,24,JSON_THROW_ON_ERROR);
+            if(!is_array($observation))throw new Problem('Ожидался JSON-объект.');
+            echo json_encode(marketFinish($db,$observation,time()),JSON_THROW_ON_ERROR),"\n";break;
         case 'ai:purge':
             echo json_encode(['deleted'=>aiPurge($db)],JSON_THROW_ON_ERROR),PHP_EOL;break;
         case 'updates:check':

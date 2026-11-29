@@ -5,7 +5,7 @@ namespace Workspace;
 
 use PDO;
 
-const PAGE_TITLES = ['access_lifecycle'=>'Жизненный цикл доступа','context_ai'=>'Контекстный AI-ассистент','company'=>'Сценарии портфеля','closeout'=>'Пакет закрытия','accountant_grants'=>'Внешние проверки','catalog'=>'Сервисы и review','object'=>'Связанный объект','history'=>'История проекта','release_trace'=>'След выпуска и эксплуатации','books'=>'Финансовые книги','capacity'=>'Ёмкость команд','project_management'=>'Управление проектом','portfolio'=>'Портфель владельца','service_ops'=>'Эксплуатация и поддержка','lead'=>'Рабочее место тимлида','assistant'=>'AI-ассистент проекта','overview'=>'Сегодня','projects'=>'Проекты','project'=>'Проект','finance'=>'Финансы','documents'=>'Документы','document'=>'История документа','connections'=>'Подключения','team'=>'Команда','login'=>'Вход в Workspace','invite'=>'Принять приглашение','search'=>'Поиск','notifications'=>'Напоминания','digest'=>'Сводка владельцу','audit'=>'Аудит','payments'=>'Согласование платежей','security'=>'Безопасность','task'=>'Задача','workload'=>'Спринты и время','clients'=>'Клиенты и заказы','oss_maintenance'=>'Сопровождение OSS','oss'=>'Open-source workflow','github'=>'GitHub App','delivery'=>'Карточка поставки и QA','releases'=>'Выпуски проекта','infrastructure'=>'Инфраструктура проекта','deployments'=>'Управляемое развёртывание','invoices'=>'Счета и задолженность','accounting'=>'Бухгалтерский журнал','bank'=>'Банковская сверка','economics'=>'Экономика проекта','tax'=>'UK VAT','contracts'=>'Карточки договоров','preparation'=>'Подготовка документов','approved_acts'=>'Согласованные акты','signing'=>'Подписание и архив','retention'=>'Хранение и выдача','engine'=>'Сайты и публикации Engine','book'=>'Книги и документация','forum'=>'Обсуждения Forum','lite'=>'Сайты EngineLite','editorial'=>'Редакторские выпуски','logs'=>'Журналы Logs','bots'=>'Доставка Bots','incidents'=>'Инциденты и дежурства','reliability'=>'Надёжность интеграций'];
+const PAGE_TITLES = ['market'=>'Заказы с форумов','access_lifecycle'=>'Жизненный цикл доступа','context_ai'=>'Контекстный AI-ассистент','company'=>'Сценарии портфеля','closeout'=>'Пакет закрытия','accountant_grants'=>'Внешние проверки','catalog'=>'Сервисы и review','object'=>'Связанный объект','history'=>'История проекта','release_trace'=>'След выпуска и эксплуатации','books'=>'Финансовые книги','capacity'=>'Ёмкость команд','project_management'=>'Управление проектом','portfolio'=>'Портфель владельца','service_ops'=>'Эксплуатация и поддержка','lead'=>'Рабочее место тимлида','assistant'=>'AI-ассистент проекта','overview'=>'Сегодня','projects'=>'Проекты','project'=>'Проект','finance'=>'Финансы','documents'=>'Документы','document'=>'История документа','connections'=>'Подключения','team'=>'Команда','login'=>'Вход в Workspace','invite'=>'Принять приглашение','search'=>'Поиск','notifications'=>'Напоминания','digest'=>'Сводка владельцу','audit'=>'Аудит','payments'=>'Согласование платежей','security'=>'Безопасность','task'=>'Задача','workload'=>'Спринты и время','clients'=>'Клиенты и заказы','oss_maintenance'=>'Сопровождение OSS','oss'=>'Open-source workflow','github'=>'GitHub App','delivery'=>'Карточка поставки и QA','releases'=>'Выпуски проекта','infrastructure'=>'Инфраструктура проекта','deployments'=>'Управляемое развёртывание','invoices'=>'Счета и задолженность','accounting'=>'Бухгалтерский журнал','bank'=>'Банковская сверка','economics'=>'Экономика проекта','tax'=>'UK VAT','contracts'=>'Карточки договоров','preparation'=>'Подготовка документов','approved_acts'=>'Согласованные акты','signing'=>'Подписание и архив','retention'=>'Хранение и выдача','engine'=>'Сайты и публикации Engine','book'=>'Книги и документация','forum'=>'Обсуждения Forum','lite'=>'Сайты EngineLite','editorial'=>'Редакторские выпуски','logs'=>'Журналы Logs','bots'=>'Доставка Bots','incidents'=>'Инциденты и дежурства','reliability'=>'Надёжность интеграций'];
 const PAGE_RIGHTS = ['catalog'=>'connections','release_trace'=>'connections','portfolio'=>'finance','service_ops'=>'connections','finance'=>'finance','export'=>'finance','documents'=>'legal','document'=>'legal','download'=>'legal','connections'=>'connections','team'=>'people','audit'=>'audit','payments'=>'finance','invoices'=>'finance','economics'=>'finance','tax.print'=>'finance','contracts'=>'legal','preparation'=>'legal','prep.print'=>'legal','approved_acts'=>'finance','prep.act'=>'finance','signing'=>'legal','sign.download'=>'legal','retention'=>'legal','engine'=>'connections','book'=>'connections','book.export'=>'connections','forum'=>'connections','lite'=>'connections','editorial'=>'connections','logs'=>'connections','logs.export'=>'connections','bots'=>'connections','incidents'=>'connections'];
 
 function h(mixed $value): string {
@@ -168,7 +168,9 @@ function handlePost(PDO $db, ?array $user): never {
     if ($act==='identity.link') selfLinkBegin($db,$user,$_POST['password']??null);
     if ($act==='identity.unlink') { selfUnlink($db,$user,$_POST['password']??null); killLogin(); $_SESSION['notice']='ID отвязан. Войдите заново.'; go('login'); }
     if ($act==='identity.revoke') { $current=selfRevokeSession($db,$user,word($_POST['handle']??'',64,'Сессия')); if ($current) { killLogin(); go('login'); } $_SESSION['notice']='Сессия отозвана.'; go('security'); }
-    if ($act==='org.switch') { $u=organizationUser($db,$user,numberId($_POST['org']??0),false);
+    if ($act==='org.switch' || $act==='profile.personal') {
+        $target=$act==='profile.personal'?personalWorkspace($db,$user,word($_POST['name']??'',120,'Название')):numberId($_POST['org']??0);
+        $u=organizationUser($db,$user,$target,false);
         if (!organizationAuthAllowed($db,(int)$u['organization_id'],$user['auth_kind'],(int)$user['id'])) {
             if ($user['auth_kind']==='local' && oidcEnabled()) {
                 if (!query($db,'SELECT 1 FROM oidc_identities WHERE user_id=? AND issuer=?',[$user['id'],ID_ISSUER])->fetchColumn()) throw new Problem('Для перехода в эту организацию оператор должен привязать ваш SkiF4er ID.',403);
@@ -183,6 +185,17 @@ function handlePost(PDO $db, ?array $user): never {
     $key = word($_POST['request_key'] ?? '',32,'Форма');
     $projectId = static fn() => numberId($_POST['project_id'] ?? 0);
     switch ($act) {
+        case 'profile.save':
+            saveWorkModes($db,$user,$_POST['modes']??null,word($_POST['previous']??'',80,'Предыдущий выбор'));
+            $_SESSION['notice']='Рабочие профили сохранены.'; go('overview');
+        case 'market.source':
+            marketSubscribe($db,$user,choice($_POST['source']??null,marketSources()),choice($_POST['enable']??null,['0'=>'','1'=>''])==='1'); go('market');
+        case 'market.follow':
+            marketFollow($db,$user,numberId($_POST['topic']??0),choice($_POST['enable']??null,['0'=>'','1'=>''])==='1'); go('market');
+        case 'market.read':
+            marketRead($db,$user,numberId($_POST['event']??0)); go('market',['unread'=>'1']);
+        case 'market.task':
+            $id=marketTask($db,$user,numberId($_POST['topic']??0),$projectId(),$key); go('task',['id'=>$id]);
         case 'org.revoke-delegations': lifecycleRevokeDelegations($db,$user,numberId($_POST['member_id']??0));go('access_lifecycle');
         case 'org.revoke-guest': requireIdentitySession($db,orgOwner($db,$user));revokeGuest($db,$user,$projectId(),numberId($_POST['guest_id']??0));go('access_lifecycle');
         case 'company.approve': $id=companyApprove($db,$user,$key,$_POST);go('company',['snapshot'=>$id]);
@@ -755,6 +768,8 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             $data=reminderInbox($db,$user,$projectId,mfaFresh(),time(),word($_GET['kind']??'',32,'Тип',false),numberId($_GET['n']??1),choice($_GET['unread']??'0',['0'=>'','1'=>''])==='1')+reminderSettings($db,$user,$projectId,mfaFresh());$data['handoffs']=connectedHandoffs($db,$user,$projectId,null,($data['unread']??false),optionalId($_GET['handoff_before']??''));if($user['role']==='owner'&&mfaFresh())$data['freelanceReminders']=freelanceReminders($db,$user,$projectId);break;
         case 'digest':
             $horizon=(int)choice($_GET['horizon']??'7',array_combine(array_map('strval',range(0,90)),range(0,90)));$data=reminderDigest($db,$user,$projectId,mfaFresh(),time(),$horizon);break;
+        case 'market':
+            $data=marketPage($db,$user,$_GET);break;
         case 'overview':
             $data=todayPage($db,$user,$_GET['mode']??null,mfaFresh());$data['todayHandoffs']=array_slice(connectedHandoffs($db,$user,null,null,true),0,5);break;
         case 'projects':

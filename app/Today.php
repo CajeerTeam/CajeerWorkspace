@@ -5,9 +5,7 @@ use PDO;
 
 // A presentation mode is not a role or an authorization grant.
 function todayModes(array $u): array {
-    $m=['developer'=>'Разработчик','team'=>'Команда'];
-    if($u['role']==='owner')$m+=['company'=>'Компания','freelancer'=>'Фрилансер'];
-    return $m;
+    return WORK_MODES;
 }
 function todayMode(array $u,mixed $requested): string {
     $m=todayModes($u);
@@ -18,16 +16,24 @@ function todayCard(string $kind,array $r,string $reason,?string $due,string $nex
     return ['kind'=>$kind,'id'=>(int)$r['id'],'title'=>$r['title'],'project'=>$r['project_title'],'reason'=>$reason,'due'=>$due?:null,'next'=>$next,'href'=>$href,'dueLabel'=>$dueLabel];
 }
 function todayPage(PDO $db,array $user,mixed $requested,bool $fresh,?string $date=null): array {
-    $u=organizationUser($db,$user);$mode=todayMode($u,$requested);$date??=gmdate('Y-m-d');
+    $u=organizationUser($db,$user);
+    $saved=storedWorkModes($db,$u);
+    $selected=$requested===null?$saved:[todayMode($u,$requested)];
+    $mode=count($selected)===1?$selected[0]:'combined';
+    $date??=gmdate('Y-m-d');
     [$scope,$args]=projectScope($db,$u);[$manage,$ma]=projectRightScope($db,$u,'manage');
     [$work,$wa]=projectRightScope($db,$u,'work');[$conn,$ca]=projectRightScope($db,$u,'connections');
-    $owner=$u['role']==='owner';$personal=$mode==='developer';$client=$mode==='freelancer';
+    $owner=$u['role']==='owner';
+    $personal=$selected===['developer']; $client=$selected===['freelancer'];
+    $company=in_array('company',$selected,true); $freelancer=in_array('freelancer',$selected,true);
+    $manageScope=$manage;
+    if ($freelancer && !$company && !in_array('team',$selected,true)) $manageScope="($manage) AND p.kind='client'";
     $groups=[];$more=[];
     $add=static function(string $key,array $rows,callable $map)use(&$groups,&$more):void{
         $more[$key]=count($rows)>12;$groups[$key]=array_map($map,array_slice($rows,0,12));
     };
     // Use the same project visibility as the task page, and work/manage grants for the queue.
-    $taskWhere=$personal?"($work) AND t.assignee_id=?":"(($manage) OR (($work) AND t.assignee_id=?))";
+    $taskWhere=$personal?"($work) AND t.assignee_id=?":"(($manageScope) OR (($work) AND t.assignee_id=?))";
     $taskArgs=$personal?[...$wa,$u['id']]:[...$ma,...$wa,$u['id']];
     if($client){$taskWhere.=" AND p.kind='client'";}
     $rows=query($db,"SELECT t.id,t.title,p.title project_title,t.project_id,t.due_on,t.state,t.assignee_id,a.name assignee
@@ -48,7 +54,7 @@ function todayPage(PDO $db,array $user,mixed $requested,bool $fresh,?string $dat
         $card=todayCard('blocked',$r,$reason,$r['due_on'],$r['assignee']??'Не назначен — менеджер проекта',url('task',['id'=>$r['id']]),'Срок блокирующей задачи');
         $card['actionHref']=url('task',['id'=>$r['blocker_id']]);return $card;
     });
-    $reviewWhere=$personal?'r.reviewer_id=?':"(r.reviewer_id=? OR ($manage))";
+    $reviewWhere=$personal?'r.reviewer_id=?':"(r.reviewer_id=? OR ($manageScope))";
     $reviewArgs=$personal?[$u['id']]:[$u['id'],...$ma];
     $rows=query($db,"SELECT r.*,t.title,t.due_on,t.assignee_id,p.title project_title,a.name reviewer
       FROM lead_review_events r JOIN tasks t ON t.id=r.task_id AND t.project_id=r.project_id JOIN projects p ON p.id=r.project_id
@@ -62,7 +68,7 @@ function todayPage(PDO $db,array $user,mixed $requested,bool $fresh,?string $dat
         if((int)$r['assignee_id']===(int)$r['reviewer_id'])$valid=false;
         return todayCard('review',$r,$valid?'Ожидает независимого review PR #'.$r['pr_number'].($r['note']!==''?' · '.$r['note']:''):'Review требует повторной синхронизации PR или назначения ревьюера',$r['due_on'],$valid?($r['reviewer']??'Ревьюер'):'Менеджер проекта',url('lead',['project'=>$r['project_id'],'mode'=>'pending']+((int)$r['task_id']>1?['after'=>(int)$r['task_id']-1]:[])),'Срок задачи (не SLA review)');
     });
-    if($owner&&in_array($mode,['company','freelancer'],true)&&$fresh){
+    if($owner&&($company||$freelancer)&&$fresh){
         $rows=query($db,"SELECT o.id,o.title,p.title project_title,o.contact_name,MIN(s.due_on) due_on
           FROM client_orders o JOIN projects p ON p.id=o.project_id AND p.organization_id=o.organization_id
           JOIN client_offers f ON f.order_id=o.id AND f.status='offered' LEFT JOIN client_stages s ON s.offer_id=f.id AND s.project_id=p.id
@@ -76,24 +82,29 @@ function todayPage(PDO $db,array $user,mixed $requested,bool $fresh,?string $dat
         $s=discoverySources()['invoices'];[$finance,$fa]=projectRightScope($db,$u,'finance');
         $rows=query($db,"SELECT ".discoverySelect($s).",x.due_on,c.name payer FROM $s[3] JOIN counterparties c ON c.id=x.counterparty_id AND c.organization_id=x.organization_id WHERE ($finance) AND x.organization_id=p.organization_id AND ($s[10])".($client?" AND p.kind='client'":'')." ORDER BY x.due_on,x.id LIMIT 13",$fa)->fetchAll();
         $add('invoices',$rows,static fn($r)=>todayCard('invoices',$r,'Выставленный счёт не оплачен полностью',$r['due_on'],$r['payer'],discoveryHref($r,'invoices')));
-        if($mode==='company'){
+        if($company){
             [$approve,$aa]=projectRightScope($db,$u,'payment.approve');
             $rows=query($db,"SELECT r.id,'Заявка #' || CAST(r.id AS TEXT) title,p.title project_title,p.id project_id,r.created_by FROM payment_requests r JOIN projects p ON p.id=r.project_id WHERE ($approve) AND r.status='pending' ORDER BY r.created_at,r.id LIMIT 13",$aa)->fetchAll();
             $add('payments',$rows,static fn($r)=>todayCard('payments',$r,'Ожидает независимого согласования',null,(int)$r['created_by']===(int)$u['id']?'Другой уполномоченный согласующий':'Вы или другой уполномоченный согласующий',url('payments',['project'=>$r['project_id'],'before'=>(int)$r['id']+1])));
         }
     }
-    $order=match($mode){'company'=>['payments','acceptance','offers','invoices','review','blocked','tasks'],'freelancer'=>['invoices','acceptance','offers','blocked','tasks','review'],'team'=>['review','blocked','tasks'],default=>['review','blocked','tasks']};
+    foreach (profileQueues($db,$u,$selected,$date) as $kind=>$cards) {
+        $more[$kind]=count($cards)>12; $groups[$kind]=array_slice($cards,0,12);
+    }
+    $order=$company?['payments','acceptance','offers','invoices','review','blocked','tasks']:
+        ($freelancer?['invoices','acceptance','offers','blocked','tasks','review']:['review','blocked','tasks']);
+    $order=array_merge($order,array_values(array_intersect(['my_prs','unassigned','project_risks'],array_keys($groups))));
     $priority=[];foreach($order as $i=>$k)foreach($groups[$k]??[] as $card){if($k==='tasks')continue;$card['rank']=$i;$priority[]=$card;}
     usort($priority,static fn($a,$b)=>[($a['due']!==null&&$a['due']<$date)?0:1,$a['rank'],$a['due']??'9999-12-31',$a['id']]<=>[($b['due']!==null&&$b['due']<$date)?0:1,$b['rank'],$b['due']??'9999-12-31',$b['id']]);
     $focus=$priority[0]??($groups['tasks'][0]??null);
     $recent=query($db,"SELECT p.id,p.title,p.kind FROM projects p WHERE ($scope)".($client?" AND p.kind='client'":'')." ORDER BY p.id DESC LIMIT 4",$args)->fetchAll();
-    return ['todayMode'=>$mode,'todayModes'=>todayModes($u),'todayDate'=>$date,'todayGroups'=>$groups,'todayMore'=>$more,'todayOrder'=>$order,'todayFocus'=>$focus,'todayRestricted'=>$owner&&!$fresh&&in_array($mode,['company','freelancer'],true),'recent'=>$recent];
+    return ['todayMode'=>$mode,'todayModes'=>todayModes($u),'selectedModes'=>$selected,'savedModes'=>$saved,'todayDate'=>$date,'todayGroups'=>$groups,'todayMore'=>$more,'todayOrder'=>$order,'todayFocus'=>$focus,'todayRestricted'=>$owner&&!$fresh&&($company||$freelancer),'recent'=>$recent];
 }
 
 function workspaceNavigation(?array $user,bool $emergency=false): array {
 $nav = ['overview'=>'Сегодня','projects'=>'Проекты'];
 if ($user && !empty($user['organization_id'])) {
-    $nav['search']='Поиск'; if(aiEnabled())$nav['assistant']='AI-ассистент'; $nav['notifications']='Напоминания'; if($user['role']==='owner') {$nav['digest']='Сводка владельцу';$nav['portfolio']='Портфель';$nav['company']='Сценарии портфеля';$nav['closeout']='Пакет закрытия';$nav['accountant_grants']='Внешние проверки';$nav['capacity']='Ёмкость команд';$nav['reliability']='Надёжность интеграций';}
+    $nav['market']='Заказы с форумов'; $nav['search']='Поиск'; if(aiEnabled())$nav['assistant']='AI-ассистент'; $nav['notifications']='Напоминания'; if($user['role']==='owner') {$nav['digest']='Сводка владельцу';$nav['portfolio']='Портфель';$nav['company']='Сценарии портфеля';$nav['closeout']='Пакет закрытия';$nav['accountant_grants']='Внешние проверки';$nav['capacity']='Ёмкость команд';$nav['reliability']='Надёжность интеграций';}
     if ($user['role']==='owner') $nav['clients']='Клиенты и заказы';
     if (($user['nav_rights']['finance']??can($user,'finance'))) { $nav['finance']='Финансы'; $nav['payments']='Платежи'; $nav['invoices']='Счета'; $nav['economics']='Экономика'; $nav['approved_acts']='Принятые акты'; }
     if (in_array($user['role'],['owner','accountant'],true)) { $nav['accounting']='Бухгалтерия'; $nav['books']='Финансовые книги'; $nav['bank']='Банк'; $nav['tax']='UK VAT'; }
@@ -111,7 +122,7 @@ if ($user && $emergency) $nav=['security'=>'Безопасность'];
 function workspaceNavGroups(array $nav): array {
     $definitions=[
         'Сегодня'=>['overview'], 'Проекты'=>['projects'], 'Поиск'=>['search'],
-        'Работа'=>['assistant','notifications','digest','portfolio','company','capacity','clients','team','catalog'],
+        'Работа'=>['assistant','market','notifications','digest','portfolio','company','capacity','clients','team','catalog'],
         'Бизнес'=>['finance','payments','invoices','economics','approved_acts','closeout','accountant_grants','accountant_review','accounting','books','bank','tax','documents','contracts','preparation','signing','retention'],
         'Управление'=>['connections','logs','bots','incidents','engine','book','forum','lite','editorial','reliability','audit','workspace_updates','invite','security'],
     ];

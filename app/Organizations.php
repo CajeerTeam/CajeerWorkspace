@@ -37,14 +37,29 @@ function createOrganization(PDO $db,array $user,string $name): int {
     return atomic($db,function() use($db,$user,$name) {
         // Only a current owner may provision a new organization.
         orgOwner($db,$user);
-        // Freeze the legacy installation's current catalog before opening a second tenant.
-        if ((int)$db->query('SELECT COUNT(*) FROM organizations')->fetchColumn()===1) {
-            foreach (array_keys(connections()) as $key) query($db,'INSERT INTO organization_connections VALUES(?,1) ON CONFLICT DO NOTHING',[$key]);
+        return insertOwnedOrganization($db,(int)$user['id'],$name);
+    });
+}
+function insertOwnedOrganization(PDO $db,int $userId,string $name): int {
+    // Freeze the legacy installation's current catalog before opening a second tenant.
+    if ((int)$db->query('SELECT COUNT(*) FROM organizations')->fetchColumn()===1) {
+        foreach (array_keys(connections()) as $key) query($db,'INSERT INTO organization_connections VALUES(?,1) ON CONFLICT DO NOTHING',[$key]);
+    }
+    $id=insertId($db,'INSERT INTO organizations(name) VALUES(?)',[$name]);
+    query($db,'INSERT INTO organization_members VALUES(?,?,?)',[$id,$userId,'owner']);
+    auditEvent($db,['organization_id'=>$id,'id'=>$userId],null,'org.create',$id);
+    return $id;
+}
+
+function personalWorkspace(PDO $db,array $user,string $name): int {
+    $name=word($name,120,'Название');
+    return atomic($db,function() use($db,$user,$name) {
+        $u=organizationUser($db,$user);
+        if (!mfaFresh() || !in_array($u['role'],['owner','manager','developer'],true)) throw new Problem('Для своего пространства нужны рабочая роль и свежий MFA.',403);
+        foreach (organizationsFor($db,(int)$u['id']) as $org) {
+            if ($org['role']==='owner') return (int)$org['id'];
         }
-        $id=insertId($db,'INSERT INTO organizations(name) VALUES(?)',[$name]);
-        query($db,'INSERT INTO organization_members VALUES(?,?,?)',[$id,$user['id'],'owner']);
-        auditEvent($db,['organization_id'=>$id,'id'=>$user['id']],null,'org.create',$id);
-        return $id;
+        return insertOwnedOrganization($db,(int)$u['id'],$name);
     });
 }
 function renameOrganization(PDO $db,array $user,string $name): void {
