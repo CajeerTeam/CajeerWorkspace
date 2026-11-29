@@ -28,3 +28,5 @@
 <?php elseif($p['status']==='planned'): ?><dl><dt>Схема</dt><dd><?= h($p['source_schema']) ?> → <?= h($p['target_schema']) ?></dd><dt>Файлы: новые / изменённые / удалённые</dt><dd><?= h($p['added']) ?> / <?= h($p['changed']) ?> / <?= h($p['removed']) ?></dd><dt>Новые миграции</dt><dd><?= h(implode(', ', $p['pending_migrations']) ?: 'Нет') ?></dd><dt>SHA-256 исходного пакета</dt><dd><code><?= h($p['previous_sha256']) ?></code></dd><dt>Python</dt><dd><?= h($p['python']) ?></dd></dl><?php foreach($p['required_actions'] as $action): ?><p><?= h($action) ?></p><?php endforeach ?><?php endif ?>
 <p>Установка не выполнялась.</p><?php endif ?>
 <?php else: ?><p>Нет актуального отчёта CLI (или не подтверждён TOTP). Выполните <code>php bin/workspace updates:check</code> на сервере.</p><?php endif ?></section>
+
+<?php if(mfaFresh() && updateAdmin($user)): require ROOT.'/views/update_fleet.php'; endif ?>

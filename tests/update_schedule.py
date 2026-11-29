@@ -14,6 +14,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 import update_schedule as s
+import update_fleet as fleet
 import recovery
 
 class ScheduleTests(unittest.TestCase):
@@ -87,6 +88,29 @@ class ScheduleTests(unittest.TestCase):
         self.assertFalse(s.approval(self.c,{**self.i,'package_sha256':'e'*64},s.now()))
         self.c['role']='follower';self.calls.clear();self.phases.clear();self.assertEqual(self.run_tick(),'updated');self.assertEqual(self.phases,['install','finish'])
         s.revoke(self.c,self.i);self.assertFalse(s.approval(self.c,self.i,s.now()))
+    def test_fleet_snapshot_and_collection(self):
+        self.start_patches();self.assertEqual(self.run_tick(),'pilot_healthy')
+        j={'phase':'completed','id':self.tx,'metadata_sha256':self.i['metadata_sha256'],'package_sha256':self.i['package_sha256'],'target':self.i['version']}
+        s.ui.atomic_json(self.state/'schedule-config.json',self.c)
+        with patch.object(s,'active_journal',return_value=j),patch.object(s.ui,'current',return_value=self.i['version']):
+            self.assertEqual(fleet.snapshot(self.state,'pilot')['decision'],'not_approved')
+            self.assertEqual(s.approve(self.state,self.st,self.c,self.key)['status'],'pilot_approved')
+            observation=fleet.snapshot(self.state,'pilot');self.assertEqual(observation['decision'],'approved')
+            self.assertEqual(observation['package_sha256'],self.i['package_sha256'])
+        with patch.object(s,'active_journal',return_value={**j,'id':'f'*32}),patch.object(s.ui,'current',return_value=self.i['version']):
+            self.assertNotEqual(fleet.snapshot(self.state,'pilot')['decision'],'approved')
+        p=self.state/'pilot.json';s.ui.atomic_json(p,observation)
+        inventory=self.state/'inventory.json';s.ui.atomic_json(inventory,{'pilot':str(p),'missing':str(self.state/'missing.json'),'wrong-site':str(p)})
+        result=fleet.collect(self.state,str(inventory));self.assertEqual(len(result['sites']),3)
+        self.assertIsNone(result['sites'][0]['report']);self.assertEqual(result['sites'][1]['report'],observation);self.assertIsNone(result['sites'][2]['report'])
+        self.assertEqual(s.ui.read_json(self.state/'fleet-report.json'),result)
+        self.c['role']='follower';s.ui.atomic_json(self.state/'schedule-config.json',self.c)
+        s.ui.atomic_json(self.state/'report.json',{'installed_version':'1.2.3','trust_pin':'c'*64,'status':'compatible','checked_at':s.stamp(),'release':self.m})
+        with patch.object(s.ui,'current',return_value='1.2.3'):
+            self.assertEqual(fleet.snapshot(self.state,'follower')['decision'],'approved')
+            s.revoke(self.c,self.i);self.assertEqual(fleet.snapshot(self.state,'follower')['decision'],'not_approved')
+        p.chmod(0o666);self.assertIsNone(fleet.collect(self.state,str(inventory))['sites'][1]['report'])
+
     def test_changed_pilot_evidence_revokes_existing_approval(self):
         self.start_patches();self.assertEqual(self.run_tick(),'pilot_healthy')
         j={'phase':'completed','id':self.tx,'metadata_sha256':self.i['metadata_sha256'],'package_sha256':self.i['package_sha256'],'target':self.i['version']}

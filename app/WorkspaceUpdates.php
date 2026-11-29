@@ -177,3 +177,35 @@ function updateScheduleReport(): ?array {
         return $r;
     }catch(\Throwable){return null;}
 }
+
+// Imported fleet observations are informational, never accepted by the update installer.
+function updateFleetRow(array $r,int $now): string {
+    $at=strtotime(is_string($r['observed_at']??null)?$r['observed_at']:'');
+    if($at===false||$at>$now+60||$at<$now-1800)return 'stale';
+    if($r['pending'])return 'recovery_required';
+    if(!$r['enabled']||$r['paused'])return 'paused';
+    if($r['target_version']===null)return 'unknown';
+    $checked=strtotime($r['checked_at']??'');if($checked===false||$checked>$now+60||$checked<$now-86400)return 'stale';
+    if($r['installed_version']===$r['target_version'])return 'installed';
+    if($r['role']==='follower'&&$r['decision']==='not_approved')return 'waiting_for_pilot';
+    return $r['decision']==='approved'?'approved_observed':'unknown';
+}
+function updateFleetReport(): ?array {
+    try {
+        $path=updateStateDirectory().'/fleet-report.json';
+        if(!is_file($path)||is_link($path)||((fileperms($path)?:0)&0027)!==0)return null;
+        $raw=file_get_contents($path,false,null,0,262145);if(!is_string($raw)||strlen($raw)>262144)return null;
+        $r=updateJson($raw);if(($r['format']??null)!==1||!is_array($r['sites']??null)||count($r['sites'])>100||!is_string($r['collected_at']??null))return null;
+        $seen=[];foreach($r['sites'] as &$row){
+            if(!is_array($row)||!is_string($row['site']??null)||!preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\z/',$row['site'])||isset($seen[$row['site']]))return null;
+            $seen[$row['site']]=true;$x=$row['report']??null;$row['display_state']='unavailable';if($x===null)continue;
+            if(!is_array($x)||($x['site']??null)!==$row['site']||!updateVersion($x['installed_version']??null)||!in_array($x['channel']??null,['stable','preview'],true)||!in_array($x['role']??null,['pilot','follower'],true))return null;
+            foreach(['enabled','paused','pending'] as $f)if(!is_bool($x[$f]??null))return null;
+            foreach(['observed_at','status','decision'] as $f)if(!is_string($x[$f]??null))return null;
+            if(!in_array($x['decision'],['approved','not_approved','unknown','recovery_required','paused','disabled'],true))return null;
+            if(!array_key_exists('target_version',$x)||!array_key_exists('checked_at',$x))return null;
+            if($x['target_version']!==null&&(!updateVersion($x['target_version'])||!updateHex($x['metadata_sha256']??null)||!updateHex($x['package_sha256']??null)||!is_string($x['checked_at'])))return null;
+            $row['display_state']=updateFleetRow($x,time());
+        }unset($row);return $r;
+    }catch(\Throwable){return null;}
+}

@@ -45,6 +45,8 @@ CajeerWorkspace PHP $version
   php bin/workspace updates:auto skip|unskip VERSION
   php bin/workspace updates:auto approve /absolute/pilot-private.pem
   php bin/workspace updates:auto revoke METADATA_SHA256
+  php bin/workspace updates:fleet snapshot SITE_ID
+  php bin/workspace updates:fleet collect /absolute/inventory.json
   php bin/workspace updates:check
   php bin/workspace updates:download
   php bin/workspace updates:plan /абсолютный/путь/к/исходному.zip
@@ -120,8 +122,8 @@ try {
     $command = $argv[1] ?? 'help';
     if ($command === 'help' || $command === '--help') { echo helpText(); exit(0); }
     if ($command === 'version') { echo VERSION,PHP_EOL; exit(0); }
-    if($command==='updates:auto'){
-        $args=['python3','-B',ROOT.'/tools/update_schedule.py',...array_slice($argv,2)];
+    if(in_array($command,['updates:auto','updates:fleet'],true)){
+        $args=['python3','-B',ROOT.'/tools/'.($command==='updates:auto'?'update_schedule.py':'update_fleet.py'),...array_slice($argv,2)];
         $p=proc_open($args,[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,ROOT);
         if(!is_resource($p))throw new Problem('Не удалось запустить планировщик.');
         exit(proc_close($p));

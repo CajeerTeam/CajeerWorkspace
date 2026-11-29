@@ -110,7 +110,9 @@ function removeOrganizationMember(PDO $db,array $user,int $uid): void {
         foreach (query($db,'SELECT project_id FROM project_members WHERE organization_id=? AND user_id=?',[$org,$uid])->fetchAll(PDO::FETCH_COLUMN) as $pid) auditEvent($db,$u,(int)$pid,'project.remove',$uid);
         cancelPendingByCreator($db,$u,$uid);
         foreach (['team_members','project_members','organization_members'] as $table) query($db,"DELETE FROM $table WHERE organization_id=? AND user_id=?",[$org,$uid]);
-        query($db,'UPDATE users SET session_version=session_version+1 WHERE id=?',[$uid]);
+        query($db,'DELETE FROM ai_delegations WHERE organization_id=? AND user_id=?',[$org,$uid]);
+        query($db,'UPDATE accountant_grants SET revoked_at=? WHERE organization_id=? AND reviewer_id=? AND revoked_at IS NULL',[time(),$org,$uid]);
+        revokeStaffCredentials($db,$uid);
         auditEvent($db,$u,null,'org.remove',$uid);
     });
 }

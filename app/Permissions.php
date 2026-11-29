@@ -100,7 +100,8 @@ function changeOrganizationRole(PDO $db,array $user,int $uid,string $role): void
                 if (!$member || !roleAllows($r,'work')) query($db,'UPDATE tasks SET assignee_id=NULL,version=version+1 WHERE project_id=? AND assignee_id=?',[$pid,$uid]);
             }
         }
-        query($db,'UPDATE users SET session_version=session_version+1 WHERE id=?',[$uid]);
+        query($db,'DELETE FROM ai_delegations WHERE organization_id=? AND user_id=?',[$org,$uid]);
+        revokeStaffCredentials($db,$uid);
         auditEvent($db,$u,null,'org.role',$uid,$old.' -> '.$role);
     });
 }
