@@ -1,6 +1,7 @@
 <?php namespace Workspace;
 $utc=static fn($at)=>$at?gmdate('d.m.Y H:i',(int)$at).' UTC':'Ещё не проверялось';
 ?>
+<?php if(in_array($user['role'],['owner','manager','developer'],true)): ?><p><a href="<?= h(url('opportunities')) ?>">Возможности и согласованные брифы</a> · для работы требуется свежий MFA.</p><?php endif ?>
 <section class="panel inset"><h2>Площадки</h2>
 <?php foreach($marketSources as $key=>$site): $s=$subscriptions[$key]??null; ?>
 <form method="post" class="market-source"><?php formFields('market.source') ?>
@@ -34,6 +35,7 @@ $utc=static fn($at)=>$at?gmdate('d.m.Y H:i',(int)$at).' UTC':'Ещё не про
 <?php if($t['followed']): ?><small>Проверка сообщений · <?= h($utc($t['thread_ok'])) ?><?= $t['thread_error']?' · '.h($t['thread_error']):'' ?></small><?php endif ?>
 <form method="post"><?php formFields('market.follow') ?><input type="hidden" name="topic" value="<?= (int)$t['id'] ?>"><input type="hidden" name="enable" value="<?= $t['followed']?'0':'1' ?>">
 <button class="secondary compact"><?= $t['followed']?'Снять отслеживание':'Следить за изменениями в теме' ?></button></form>
+<?php if(in_array($user['role'],['owner','manager','developer'],true)): ?><details><summary>Оценить возможность</summary><?php if(mfaFresh()): ?><form method="post"><?php formFields('opportunity.create') ?><input type="hidden" name="topic" value="<?= h($t['id']) ?>"><label>Ответить до (UTC)<input type="date" name="reply_due_on" required value="<?= h(gmdate('Y-m-d')) ?>"></label><button class="primary">Открыть или создать карточку</button></form><?php else: ?><a href="<?= h(url('security')) ?>">Подтвердить второй фактор</a><?php endif ?></details><?php endif ?>
 <?php if($marketProjects): ?><details><summary>Взять заказ в работу</summary><form method="post"><?php formFields('market.task') ?>
 <input type="hidden" name="topic" value="<?= (int)$t['id'] ?>"><label>Проект<select required name="project_id"><?php selectOptions(array_column($marketProjects,'title','id')) ?></select></label>
 <button class="secondary compact">Открыть или создать задачу</button></form></details><?php endif ?></article><?php endforeach ?>

@@ -57,6 +57,7 @@ function freelanceCommand(PDO $db,array $user,string $key,string $act,array $f):
         }else{
             $a=freelanceAgreement($db,$id,numberId($f['offer_id']??0));$offer=(int)$a['offer_id'];
             if($act==='freelance.discard'){
+                if(query($db,'SELECT 1 FROM market_opportunity_conversions WHERE offer_id=?',[$offer])->fetchColumn())throw new Problem('Исходное предложение связано с согласованным брифом. Опубликуйте его или сохраните историю через отклонение.',409);
                 if($a['status']!=='draft'||($f['confirmed']??'')!=='yes')throw new Problem('Удалить можно только подтверждённый неопубликованный черновик.',409);
                 query($db,'DELETE FROM freelance_agreements WHERE offer_id=?',[$offer]);query($db,'DELETE FROM client_stages WHERE offer_id=?',[$offer]);query($db,'DELETE FROM client_offers WHERE id=?',[$offer]);
             }elseif($a['status']!=='accepted')throw new Problem('Клиент ещё не принял условия.',409);
@@ -100,7 +101,7 @@ function freelanceBills(PDO $db,array $order,bool $guest=false): array {
 }
 function freelancePageData(PDO $db,array $u,?array $order): array {
     $u=portfolioOwner($db,$u);$org=$u['organization_id'];$packages=query($db,'SELECT * FROM freelance_packages WHERE organization_id=? ORDER BY number DESC',[$org])->fetchAll();$agreements=[];$bills=[];$entities=[];
-    if($order){foreach(query($db,'SELECT offer_id FROM freelance_agreements WHERE order_id=? AND organization_id=? ORDER BY offer_id DESC',[$order['id'],$org])->fetchAll() as $row){$a=freelanceAgreement($db,(int)$order['id'],(int)$row['offer_id']);$a['next']=freelanceNext($db,$a);$a['slots']=array_column(query($db,'SELECT slot FROM freelance_bills WHERE offer_id=?',[$a['offer_id']])->fetchAll(),'slot');$a['delivered']=freelanceAcceptedDelivery($db,(int)$a['offer_id']);$agreements[]=$a;}$bills=freelanceBills($db,$order);$entities=query($db,'SELECT id,name FROM legal_entities WHERE organization_id=? ORDER BY name,id',[$org])->fetchAll();}
+    if($order){foreach(query($db,'SELECT offer_id FROM freelance_agreements WHERE order_id=? AND organization_id=? ORDER BY offer_id DESC',[$order['id'],$org])->fetchAll() as $row){$a=freelanceAgreement($db,(int)$order['id'],(int)$row['offer_id']);$a['from_opportunity']=(bool)query($db,'SELECT 1 FROM market_opportunity_conversions WHERE offer_id=?',[$a['offer_id']])->fetchColumn();$a['next']=freelanceNext($db,$a);$a['slots']=array_column(query($db,'SELECT slot FROM freelance_bills WHERE offer_id=?',[$a['offer_id']])->fetchAll(),'slot');$a['delivered']=freelanceAcceptedDelivery($db,(int)$a['offer_id']);$agreements[]=$a;}$bills=freelanceBills($db,$order);$entities=query($db,'SELECT id,name FROM legal_entities WHERE organization_id=? ORDER BY name,id',[$org])->fetchAll();}
     return compact('packages','agreements','bills','entities');
 }
 

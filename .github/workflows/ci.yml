@@ -188,6 +188,9 @@ jobs:
       - run: php tests/today_db.php
       - run: php tests/market_notifications_unit.php
       - run: php tests/market_db.php
+      - run: php tests/opportunities_unit.php
+      - run: python3 -B tests/opportunities_schema.py
+      - run: php tests/opportunities_db.php
       - run: python3 -B tests/market_watch.py
       - run: php tests/catalog_unit.php
       - run: python3 -B tests/catalog_schema.py
@@ -233,7 +236,7 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ['14', '16']
-        suite: ['tenant', 'permissions', 'auth', 'auth_throttle', 'identity', 'auth_acceptance', 'planning', 'workload', 'clients', 'oss', 'github', 'project_release', 'infra', 'deploy', 'invoice', 'accounting', 'bank', 'economics', 'portfolio', 'capacity', 'capacity_native', 'freelance', 'financial_books', 'financial_books_native', 'project_management', 'tax', 'contracts', 'preparation', 'signing', 'retention', 'engine', 'book', 'forum', 'lite', 'editorial', 'logs', 'bots', 'incidents', 'service_ops', 'discovery', 'reliability', 'assistant', 'assistant_draft', 'assistant_ops', 'delivery', 'team_lead', 'release_trace', 'today', 'connected', 'catalog', 'company', 'context_ai', 'ecosystem', 'access_lifecycle', 'market']
+        suite: ['tenant', 'permissions', 'auth', 'auth_throttle', 'identity', 'auth_acceptance', 'planning', 'workload', 'clients', 'oss', 'github', 'project_release', 'infra', 'deploy', 'invoice', 'accounting', 'bank', 'economics', 'portfolio', 'capacity', 'capacity_native', 'freelance', 'financial_books', 'financial_books_native', 'project_management', 'tax', 'contracts', 'preparation', 'signing', 'retention', 'engine', 'book', 'forum', 'lite', 'editorial', 'logs', 'bots', 'incidents', 'service_ops', 'discovery', 'reliability', 'assistant', 'assistant_draft', 'assistant_ops', 'delivery', 'team_lead', 'release_trace', 'today', 'connected', 'catalog', 'company', 'context_ai', 'ecosystem', 'access_lifecycle', 'market', 'opportunities']
     services:
       db:
         image: postgres:${{ matrix.postgres }}
@@ -372,26 +375,26 @@ jobs:
           expected=${{ matrix.postgres }}
           (( server_version / 10000 == expected ))
       - run: python3 tests/recovery_pg.py '${{ job.services.db.id }}' '${{ matrix.postgres }}'
-      - name: Rehearse PostgreSQL upgrade from actual 2.1.0
+      - name: Rehearse PostgreSQL upgrade from actual 2.1.1
         shell: bash
         run: |
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '2.1.0' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '2.1.1' ]]; then
               previous="$commit"
               break
             fi
           done < <(git log --first-parent --format=%H HEAD)
           if [[ -z "$previous" ]]; then
-            echo 'Actual 2.1.0 predecessor missing from Git history; recovery gate blocked.' >&2
+            echo 'Actual 2.1.1 predecessor missing from Git history; recovery gate blocked.' >&2
             exit 1
           fi
           git merge-base --is-ancestor "$previous" HEAD
           mkdir -m 700 "$RUNNER_TEMP/previous-source"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous-source"
           python3 "$RUNNER_TEMP/previous-source/tools/release.py" build --output "$RUNNER_TEMP/previous-dist"
-          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-2.1.0.zip"
+          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-2.1.1.zip"
           WORKSPACE_UPDATE_TEST_PG=1 WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend pgsql
 
   release-rehearsal:
@@ -412,13 +415,13 @@ jobs:
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '2.1.0' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '2.1.1' ]]; then
               previous="$commit"
               break
             fi
           done < <(git log --first-parent --format=%H HEAD)
           if [[ -z "$previous" ]]; then
-            echo 'Actual 2.1.0 predecessor missing from Git history; release gate blocked.' >&2
+            echo 'Actual 2.1.1 predecessor missing from Git history; release gate blocked.' >&2
             exit 1
           fi
           # Use the last first-parent release ancestor, not an unrelated branch or a version-edited candidate.
@@ -426,7 +429,7 @@ jobs:
           mkdir -m 700 "$RUNNER_TEMP/previous-source"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/previous-source"
           python3 "$RUNNER_TEMP/previous-source/tools/release.py" build --output "$RUNNER_TEMP/previous-dist"
-          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-2.1.0.zip"
+          export WORKSPACE_PREVIOUS_RELEASE="$RUNNER_TEMP/previous-dist/CajeerWorkspace-2.1.1.zip"
           WORKSPACE_CANDIDATE_REQUIRE_NATIVE=1 python3 tests/candidate.py
           WORKSPACE_UPDATE_REQUIRE_NATIVE=1 python3 -B tests/update_install.py --backend sqlite
           python3 tests/production.py
@@ -450,13 +453,13 @@ jobs:
           ref: c6a52cbbe4fe123dacdf19b1cfd4ed9b15e0a587
           path: .ci-lite
           persist-credentials: false
-      - name: Build actual 2.1.0 predecessor
+      - name: Build actual 2.1.1 predecessor
         shell: bash
         run: |
           set -euo pipefail
           previous=''
           while IFS= read -r commit; do
-            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '2.1.0' ]]; then
+            if [[ "$(git show "$commit:VERSION" 2>/dev/null || true)" == '2.1.1' ]]; then
               previous="$commit"
               break
             fi
@@ -470,7 +473,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -B tools/pilot.py --timeout 300 --previous "$RUNNER_TEMP/pilot-dist/CajeerWorkspace-2.1.0.zip" --lite-source "$GITHUB_WORKSPACE/.ci-lite" > "$RUNNER_TEMP/pilot-report.json"
+          python3 -B tools/pilot.py --timeout 300 --previous "$RUNNER_TEMP/pilot-dist/CajeerWorkspace-2.1.1.zip" --lite-source "$GITHUB_WORKSPACE/.ci-lite" > "$RUNNER_TEMP/pilot-report.json"
           python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["full_regression_passed"] is True and r["scope"]=="full" and r["live_acceptance"] is False' "$RUNNER_TEMP/pilot-report.json"
       - uses: actions/upload-artifact@v4
         if: always()

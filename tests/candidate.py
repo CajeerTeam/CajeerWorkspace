@@ -89,9 +89,9 @@ class CandidateTests(unittest.TestCase):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
         after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
-        for name in ('market_event_posts','market_queries','market_digest_settings','market_notifications'):
+        for name in ('market_opportunities','market_opportunity_terms','market_opportunity_agreements','market_opportunity_conversions','market_opportunity_history'):
             after['tables'][name]={'rows':0,'sha256':'0'*64}
-        for name in ('market_queries_id_seq',):
+        for name in ('market_opportunities_id_seq','market_opportunity_history_id_seq'):
             after['sequences'][name]={'last_value':1,'is_called':False}
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4

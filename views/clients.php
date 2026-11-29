@@ -9,6 +9,7 @@ function clientContactFields(array $c=[]): void { clientInput('name','Имя',$c
 function clientOfferFields(array $o=[]): void { clientArea('scope','Предложение и условия',$o['scope']??''); ?><label>Валюта<select name="currency"><?php selectOptions(array_combine(CURRENCIES,CURRENCIES),$o['currency']??'RUB') ?></select></label><?php }
 function clientStageFields(array $s=[]): void { clientInput('title','Этап',$s['title']??''); clientArea('scope','Объём и критерии приёмки',$s['scope']??''); clientInput('due_on','Срок',$s['due_on']??'','date'); clientInput('amount','Цена',$s?money((int)$s['amount_minor'],false):''); }
 ?>
+<?php if(!empty($sourceOpportunity)): ?><p><a href="<?= h(url('opportunities',['id'=>$sourceOpportunity])) ?>">Исходная возможность и согласованный бриф</a></p><?php endif ?>
 <?php if (!isset($order)): ?>
 <?php if(isset($freelance)) require ROOT."/views/freelance.php"; ?>
 <section class="panel inset"><h2>Новый контрагент</h2><form method="post" class="formgrid"><?php clientForm('client.party'); clientPartyFields(); ?><button class="primary">Создать</button></form></section>

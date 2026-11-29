@@ -63,7 +63,8 @@ function recoveryScopeCheck(PDO $db): void {
         'SELECT 1 FROM project_members m LEFT JOIN projects p ON p.id=m.project_id AND p.organization_id=m.organization_id LEFT JOIN organization_members o ON o.organization_id=m.organization_id AND o.user_id=m.user_id WHERE p.id IS NULL OR o.user_id IS NULL',
         'SELECT 1 FROM project_access a LEFT JOIN project_members m ON m.project_id=a.project_id AND m.user_id=a.user_id WHERE m.user_id IS NULL',
         'SELECT 1 FROM guest_invites g LEFT JOIN projects p ON p.id=g.project_id AND p.organization_id=g.organization_id LEFT JOIN documents d ON d.id=g.document_id AND d.project_id=g.project_id LEFT JOIN document_versions v ON v.document_id=g.document_id AND v.revision=g.revision WHERE p.id IS NULL OR d.id IS NULL OR v.document_id IS NULL',
-        'SELECT 1 FROM accounting_entries a JOIN accounting_accounts d ON d.id=a.debit_id JOIN accounting_accounts c ON c.id=a.credit_id WHERE a.organization_id<>d.organization_id OR a.organization_id<>c.organization_id'
+        'SELECT 1 FROM accounting_entries a JOIN accounting_accounts d ON d.id=a.debit_id JOIN accounting_accounts c ON c.id=a.credit_id WHERE a.organization_id<>d.organization_id OR a.organization_id<>c.organization_id',
+        'SELECT 1 FROM market_opportunity_conversions c JOIN market_opportunity_agreements a ON a.opportunity_id=c.opportunity_id JOIN client_orders o ON o.id=c.order_id WHERE c.organization_id<>a.organization_id OR c.organization_id<>o.organization_id OR a.project_id<>o.project_id OR a.contact_id<>o.contact_id'
     ] as $sql)if($db->query($sql.' LIMIT 1')->fetchColumn())throw new Problem('Нарушена изоляция организаций или проектов.',503);
 }
 
