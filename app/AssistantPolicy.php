@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Workspace;
 use PDO;
 
-const AI_DATA=['tasks'=>'Задачи','milestones'=>'Вехи','releases'=>'Выпуски','budget'=>'Бюджет и отклонения','stages'=>'Согласование этапов','discrepancies'=>'Расхождения финансов','revisions'=>'Редакции договоров'];
+const AI_DATA=['tasks'=>'Задачи','milestones'=>'Вехи','releases'=>'Выпуски','budget'=>'Бюджет и отклонения','stages'=>'Согласование этапов','discrepancies'=>'Расхождения финансов','revisions'=>'Редакции договоров','review_context'=>'Контекст review и причины ожидания','shift_context'=>'Контекст дежурства и инцидентов'];
 const AI_DEFAULT_DATA=['tasks','milestones','releases'];
 const AI_SENSITIVE=['budget','stages','discrepancies','revisions'];
 function aiModels(array $cfg): array {
@@ -85,7 +85,7 @@ function aiRoleSource(string $prefix,int $id,string $kind,string $title,array $f
 
 function aiTopicsFor(PDO $db,array $u,int $p,array $policy): array {
     $topics=['role'=>AI_TOPICS['role'],'overview'=>AI_TOPICS['overview']];
-    foreach(AI_DATA as $k=>$label)if(in_array($k,$policy['data'],true)&&aiKindAllowed($db,$u,$p,$k)){$topics[$k]=AI_TOPICS[$k];if($k==='tasks')$topics['blockers']=AI_TOPICS['blockers'];}
+    foreach(AI_DATA as $k=>$label)if(isset(AI_TOPICS[$k])&&in_array($k,$policy['data'],true)&&aiKindAllowed($db,$u,$p,$k)){$topics[$k]=AI_TOPICS[$k];if($k==='tasks')$topics['blockers']=AI_TOPICS['blockers'];}
     return $topics;
 }
 function aiFactLines(array $fields): array {

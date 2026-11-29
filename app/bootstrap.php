@@ -92,3 +92,5 @@ require_once __DIR__ . '/ServiceCatalog.php';
 require_once __DIR__ . '/ClientExperience.php';
 
 require_once __DIR__ . '/Company.php';
+
+require_once __DIR__ . '/ContextAssistant.php';

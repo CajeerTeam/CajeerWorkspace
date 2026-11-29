@@ -76,11 +76,14 @@ class CandidateTests(unittest.TestCase):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
         after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
-        after['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('portfolio_scenarios','accountant_grants','accountant_reviews')})
-        after['sequences'].update({k:{'last_value':1,'is_called':False} for k in ('portfolio_scenarios_id_seq','accountant_grants_id_seq','accountant_reviews_id_seq')})
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4
         self.assertFalse(candidate.migrated_matches(before,after))
+        old=copy.deepcopy(before);old['schema']=54;old['tables']['schema_migrations']['rows']=54
+        migrated=copy.deepcopy(old);migrated['schema']=55;migrated['tables']['schema_migrations']['rows']=55
+        migrated['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('portfolio_scenarios','accountant_grants','accountant_reviews')})
+        migrated['sequences'].update({k:{'last_value':1,'is_called':False} for k in ('portfolio_scenarios_id_seq','accountant_grants_id_seq','accountant_reviews_id_seq')})
+        self.assertTrue(candidate.migrated_54_to_55_matches(old,migrated))
 
     def fixture(self):
         if not self.old: self.skipTest('Actual previous release not supplied')

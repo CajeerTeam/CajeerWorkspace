@@ -108,11 +108,11 @@ function aiResponse(array $data,array $context): array {
     if(preg_match('~(?:https?://|www\.|javascript:|data:text/|\]\s*\(|<a\s|\./\?p=)~iu',$result['answer']))throw new Problem('AI вернул неподтверждённую ссылку. Ответ не показан.',503);
     $map=array_column($context['sources'],null,'ref'); $links=[];
     foreach($result['sources'] as $ref){if(!is_string($ref)||!isset($map[$ref])||isset($links[$ref]))throw new Problem('AI сослался на неизвестный объект. Ответ не показан.',503);$links[$ref]=$map[$ref];}
-    preg_match_all('/\[([TMRBSDCI][0-9]+)\]/',$result['answer'],$refs);
+    preg_match_all('/\[([TMRBSDCIF][0-9]+)\]/',$result['answer'],$refs);
     foreach($refs[1] as $ref)if(!isset($links[$ref]))throw new Problem('AI сослался на неподтверждённый объект. Ответ не показан.',503);
     if(in_array($context['topic'],['budget','discrepancies'],true)){
         // Never present model-generated monetary numbers as authoritative financial facts.
-        $plain=preg_replace('/\[[TMRBSDCI][0-9]+\]/','',$result['answer']);
+        $plain=preg_replace('/\[[TMRBSDCIF][0-9]+\]/','',$result['answer']);
         if(preg_match('/\p{N}/u',$plain))throw new Problem('AI вернул числовое утверждение. Используйте точные значения из источников.',503);
         $links=$map;
     }
