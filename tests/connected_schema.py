@@ -39,8 +39,9 @@ class ConnectedSchema(unittest.TestCase):
             self.db.execute(f'SELECT DISTINCT b AS target FROM ({sql}) e WHERE a=? ORDER BY b LIMIT 101',(1,2)).fetchall()
             self.db.execute(f'SELECT DISTINCT a AS target FROM ({sql}) e WHERE b=? ORDER BY a LIMIT 101',(1,2)).fetchall()
             if a=='tasks' and b=='prs' and 'extra_prs' in sql:self.assertEqual(sorted(pairs),[(2,2),(2,7),(2,10)])
-        self.db.executescript((ROOT/'database/053.sql').read_text())
-        self.db.executescript((ROOT/'database/054.sql').read_text())
+        for migration in sorted((ROOT/'database').glob('[0-9][0-9][0-9].sql')):
+            if int(migration.stem) > 52:
+                self.db.executescript(migration.read_text())
         inventory=json.loads(subprocess.check_output(['php','-r',"require 'app/bootstrap.php';echo json_encode(array_keys(\\Workspace\\TRANSFER_TABLES));"],cwd=ROOT))
         tables={n for n, in self.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         self.assertEqual(tables,set(inventory)|{'schema_migrations'})

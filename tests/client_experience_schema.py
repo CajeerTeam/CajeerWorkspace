@@ -12,6 +12,9 @@ class ClientExperienceSchema(unittest.TestCase):
     def test_existing_rows_and_inventory(self):
         for n,rows in self.old.items():
             if n!='schema_migrations':self.assertEqual(rows,self.db.execute(f'SELECT * FROM "{n}"').fetchall(),n)
+        for migration in sorted((ROOT/'database').glob('[0-9][0-9][0-9].sql')):
+            if int(migration.stem) > 54:
+                self.db.executescript(migration.read_text())
         inv=json.loads(subprocess.check_output(['php','-r',"require 'app/bootstrap.php';echo json_encode(array_keys(\\Workspace\\TRANSFER_TABLES));"],cwd=ROOT))
         self.assertEqual(set(inv)|{'schema_migrations'},{n for n, in self.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")})
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(),[])

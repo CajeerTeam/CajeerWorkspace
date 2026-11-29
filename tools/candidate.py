@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release switch for the schema-55 release candidate (POSIX)."""
+"""Offline release switch for the schema-56 release candidate (POSIX)."""
 import argparse
 import fcntl
 import json
@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.9.9', '2.0.0'
-OLD_SCHEMA, SCHEMA = 55, 55
+OLD, NEW = '2.0.0', '2.1.0'
+OLD_SCHEMA, SCHEMA = 55, 56
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -213,8 +213,27 @@ def old_snapshot(folder, backend, data, objects, env):
     return json.loads(command([sys.executable,'-B','-c',script,folder/'tools',backend,data,objects],env))
 
 
-def migrated_matches(before, after):
-    return before.get('schema')==SCHEMA and after.get('schema')==SCHEMA and recovery.canonical(before)==recovery.canonical(after)
+def migrated_55_to_56_matches(before, after):
+    if before.get('schema')!=55 or after.get('schema')!=56:
+        return False
+    if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')):
+        return False
+    old,new=before['tables'],after['tables']
+    added={'workspace_profiles','market_subscriptions','market_topics','market_follows','market_polls','market_events','market_task_links','market_post_state'}
+    if set(new)!=set(old)|added or any(new[k]['rows']!=0 for k in added):
+        return False
+    if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'):
+        return False
+    if old['schema_migrations']['rows']!=55 or new['schema_migrations']['rows']!=56:
+        return False
+    a,b=before['sequences'],after['sequences']
+    if isinstance(a,dict):
+        extra={'market_topics_id_seq','market_events_id_seq'}
+        return isinstance(b,dict) and set(b)==set(a)|extra and all(b[k]==v for k,v in a.items()) and all(b[k]=={'last_value':1,'is_called':False} for k in extra)
+    return recovery.canonical(a)==recovery.canonical(b)
+
+
+migrated_matches = migrated_55_to_56_matches
 
 
 def migrated_54_to_55_matches(before, after):
@@ -327,14 +346,14 @@ def switch(root, target, backup, backup_sha, data, objects):
             try: old_live=old_snapshot(old_folder,backend,data,objects,env)
             except ValueError:
                 require(recorded,'Cannot resume migration without recorded pre-upgrade state')
-                require(migrated_matches(before,live_snapshot(backend,data,objects)),'Migrated state differs from backup; use reviewed recovery')
+                require(migrated_55_to_56_matches(before,live_snapshot(backend,data,objects)),'Migrated state differs from backup; use reviewed recovery')
             else:
                 require(recovery.canonical(old_live)==recovery.canonical(before),'Live state differs from pre-upgrade backup; use reviewed recovery')
                 smoke(old_folder,OLD,env)
                 if not recorded:
                     recovery.write(journal,recovery.canonical(identity)); recovery.fsync_dir(root)
             smoke(root/'releases'/NEW,NEW,env,upgrade=True)
-            require(migrated_matches(before,live_snapshot(backend,data,objects)),'Unexpected state after migration; keep writers stopped and recover')
+            require(migrated_55_to_56_matches(before,live_snapshot(backend,data,objects)),'Unexpected state after migration; keep writers stopped and recover')
         verify_trees(root)
         set_pointer(root,target)
         return {'status':'switched','previous':active,'current':target,'schema':SCHEMA if target==NEW else OLD_SCHEMA,'snapshot_match':True,'backup_sha256':backup_sha,'service_ready':False}
