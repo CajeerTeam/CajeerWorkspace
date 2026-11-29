@@ -4,7 +4,7 @@ require dirname(__DIR__).'/app/bootstrap.php';require ROOT.'/app/Web.php';
 $n=0;function todayCheck(bool $ok,string $why):void{if(!$ok)throw new \RuntimeException($why);++$GLOBALS['n'];}
 $owner=['id'=>1,'role'=>'owner','name'=>'Owner','organization_id'=>1];$developer=['id'=>2,'role'=>'developer','name'=>'Developer','organization_id'=>1];
 todayCheck(todayMode($owner,null)==='company','owner default');todayCheck(todayMode($developer,null)==='developer','developer default');todayCheck(todayMode(['role'=>'manager'],null)==='team','manager default');todayCheck(todayMode($owner,'freelancer')==='freelancer','owner mode');
-todayCheck(todayMode($developer,'company')==='company','a work profile is available across roles');
+try{todayMode($developer,'company');throw new \RuntimeException('unauthorized mode');}catch(Problem){todayCheck(true,'mode restriction');}
 try{todayMode($owner,['company']);throw new \RuntimeException('invalid mode');}catch(Problem){todayCheck(true,'invalid mode');}
 $nav=workspaceNavigation($owner);$groups=workspaceNavGroups($nav);todayCheck(count($groups)===6,'six groups');$flattened=[];foreach($groups as $g)$flattened+=$g['links'];todayCheck(count($flattened)===count($nav)&&!array_diff_key($nav,$flattened),'no orphan sections');
 todayCheck(!isset(workspaceSectionSearch(workspaceNavigation($developer),'счета')['invoices']),'no finance navigation leak');todayCheck(isset(workspaceSectionSearch($nav,'СЧЕТА')['invoices']),'case-insensitive section search');todayCheck(workspaceSectionSearch($nav,'[.*')===[],'literal search');todayCheck(workspaceNavigation($owner,true)===['security'=>'Безопасность'],'emergency restriction');
