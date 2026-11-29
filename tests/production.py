@@ -138,6 +138,27 @@ class ProductionTests(unittest.TestCase):
             subprocess.run(['php','-r',script,str(self.root/publisher.META),str(self.root/publisher.SIG),str(self.registry/'release.pub.pem'),m['release_key_sha256'],prod.VERSION,commit,m['channel']],cwd=ROOT,check=True,capture_output=True)
         for mode in ('ok','preview','bad-tag','exists','bad-asset'):
             with self.subTest(mode=mode):simulate(mode)
+        # Offline export contains only public assets and requires an independent pin.
+        exported=self.root/'public-export'
+        self.assertEqual(publisher.export_public(bundle,self.registry,self.pin,self.keys/'release.pem',source,exported)['status'],'public_exported')
+        key=self.registry/'release.pub.pem';pin=recovery.digest(key)
+        self.assertEqual({p.name for p in exported.iterdir()},{prod.NAME,prod.NAME+'.sig',publisher.META,publisher.SIG})
+        def verify(commit_arg=commit,pin_arg=pin,channel='stable'):
+            return publisher.verify_public(exported,key,pin_arg,commit_arg,channel)
+        self.assertEqual(verify()['status'],'public_signature_verified')
+        for args in ({'commit_arg':'0'*40},{'pin_arg':'0'*64},{'channel':'preview'}):
+            with self.assertRaises(ValueError):verify(**args)
+        for name in (prod.NAME,prod.NAME+'.sig',publisher.META,publisher.SIG):
+            path=exported/name;original=path.read_bytes();path.write_bytes(original+b'X')
+            with self.assertRaises((ValueError,RuntimeError)):verify()
+            path.write_bytes(original)
+        (exported/'review.json').write_text('{}')
+        with self.assertRaises(ValueError):verify()
+        (exported/'review.json').unlink()
+        with self.assertRaises(ValueError):publisher.export_public(bundle,self.registry,self.pin,self.keys/'release.pem',source,exported)
+        result=subprocess.run([sys.executable,str(ROOT/'tools/github_release.py'),'--verify-public',str(exported),'--public-key',str(key),'--key-sha256',pin,'--commit',commit],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout)['status'],'public_signature_verified')
         (source/'README.md').write_text('different contents')
         git('add','README.md');git('-c','user.name=Test','-c','user.email=test@example.test','commit','-m','changed source')
         with self.assertRaises(ValueError):publisher.check_source(self.archive,source,git('rev-parse','HEAD'))
@@ -201,7 +222,7 @@ class ProductionTests(unittest.TestCase):
             review['ci']['jobs'][gate]='skipped'
             with self.assertRaises(ValueError):prod.statement(self.archive,self.prev,self.reports(),self.pin)
             review['ci']['jobs'][gate]='success'
-        for check in ('browser_developer','browser_team','browser_company','browser_freelancer','browser_keyboard_mobile','worker_lease_fencing','provider_outage_recovery','fleet_access_revocation'):
+        for check in ('browser_developer','browser_team','browser_company','browser_freelancer','browser_keyboard_mobile','worker_lease_fencing','provider_outage_recovery','fleet_access_revocation','connected_workspace','portfolio_scenario_snapshot','project_closeout','delegated_accountant_scope','support_channel_ready'):
             review['checks'][check]['passed']=False
             with self.assertRaises(ValueError):prod.statement(self.archive,self.prev,self.reports(),self.pin)
             review['checks'][check]['passed']=True

@@ -1,0 +1,35 @@
+name: Воспроизводимая ошибка
+description: Ошибка Workspace без секретов или персональных данных
+title: '[Bug]: '
+body:
+  - type: markdown
+    attributes:
+      value: 'Уязвимости сообщайте приватно по SECURITY.md. Не прикладывайте токены, дампы БД, документы клиентов или персональные данные.'
+  - type: input
+    id: version
+    attributes:
+      label: Версия и SHA пакета
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: PHP, backend, версия БД и ОС
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Ожидаемый и фактический результат
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Очищенный журнал или идентификатор корреляции

@@ -15,7 +15,7 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '1.9.8', '1.9.9'
+OLD, NEW = '1.9.9', '2.0.0'
 OLD_SCHEMA, SCHEMA = 55, 55
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
@@ -60,7 +60,26 @@ def archive_payload(path, version):
 
 def verify_signature(path, signature, public_key, key_sha):
     require(recovery.HEX.fullmatch(key_sha) and recovery.digest(public_key) == key_sha, 'Untrusted public key')
-    require(signature.is_file() and not signature.is_symlink() and signature.stat().st_size <= 16384, 'Invalid detached signature')
+    require(signature.is_file() and not signature.is_symlink() and 0 < signature.stat().st_size <= 16384, 'Invalid detached signature')
+    # OpenSSL's RSA verification can ignore trailing bytes. Enforce the exact
+    # signature framing before invoking cryptographic verification.
+    info=command(['openssl','pkey','-pubin','-in',public_key,'-text_pub','-noout']).decode('ascii')
+    data=signature.read_bytes()
+    if 'Modulus:' in info or 'modulus:' in info:
+        bits=re.search(r'Public-Key: \((\d+) bit\)',info)
+        require(bits and len(data)==(int(bits[1])+7)//8,'Invalid RSA signature length')
+    elif re.search(r'ASN1 OID: (?:prime256v1|secp384r1|secp521r1)\s',info):
+        require(len(data)>=2 and data[0]==0x30,'Invalid ECDSA signature encoding')
+        length=data[1]
+        if length<128:
+            require(len(data)==length+2,'Invalid ECDSA signature length')
+        else:
+            n=length&127
+            require(1<=n<=2 and len(data)>=2+n and data[2]!=0,'Invalid ECDSA signature length')
+            value=int.from_bytes(data[2:2+n],'big')
+            require(value>=128 and len(data)==2+n+value,'Invalid ECDSA signature length')
+    else:
+        raise ValueError('Unsupported release public key')
     command(['openssl', 'dgst', '-sha256', '-verify', public_key, '-signature', signature, path])
 
 

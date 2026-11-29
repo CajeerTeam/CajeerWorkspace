@@ -43,6 +43,19 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(ValueError): candidate.verify_signature(bad,self.sig,self.pub,self.keysha)
         with self.assertRaises(ValueError): candidate.sign(self.new,self.key,self.sig)
 
+    def test_signature_framing_rsa_and_ecdsa(self):
+        bad=self.root/'trailing.sig';bad.write_bytes(self.sig.read_bytes()+b'x')
+        with self.assertRaises(ValueError):candidate.verify_signature(self.new,bad,self.pub,self.keysha)
+        for curve in ('prime256v1','secp384r1','secp521r1'):
+            with self.subTest(curve=curve):
+                key=self.root/(curve+'.pem');pub=self.root/(curve+'.pub');sig=self.root/(curve+'.sig')
+                subprocess.run(['openssl','genpkey','-algorithm','EC','-pkeyopt','ec_paramgen_curve:'+curve,'-out',str(key)],check=True,capture_output=True)
+                key.chmod(0o600)
+                subprocess.run(['openssl','pkey','-in',str(key),'-pubout','-out',str(pub)],check=True,capture_output=True)
+                candidate.sign(self.new,key,sig);candidate.verify_signature(self.new,sig,pub,recovery.digest(pub))
+                sig.write_bytes(sig.read_bytes()+b'x')
+                with self.assertRaises(ValueError):candidate.verify_signature(self.new,sig,pub,recovery.digest(pub))
+
     def test_frozen_sql_even_with_recomputed_manifest(self):
         raw=candidate.archive_payload(self.new,candidate.NEW); raw.pop('SHA256SUMS')
         for name in ('database/001.sql','database/postgresql/036.sql','database/051.sql','database/postgresql/051.sql','database/052.sql','database/postgresql/052.sql','database/053.sql','database/postgresql/053.sql','database/054.sql','database/postgresql/054.sql','database/055.sql','database/postgresql/055.sql'):

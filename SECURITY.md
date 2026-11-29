@@ -1,0 +1,5 @@
+# Security policy
+
+Report suspected vulnerabilities privately through [GitHub Security Advisories](https://github.com/CajeerTeam/CajeerWorkspace/security/advisories/new) if private vulnerability reporting is enabled. If unavailable, request a private contact through [GitHub Issues](https://github.com/CajeerTeam/CajeerWorkspace/issues) without posting vulnerability details. Do not expose credentials, client documents, reproduction against a real third-party tenant, or personal data. Include affected version, minimal isolated reproduction, impact and mitigations privately.
+
+The maintained release line is 2.0.x after official signed publication. No response deadline or security support end date is promised here. Operators must independently pin the release public key, restrict data and secrets outside the docroot, and verify updates using the documented trust procedure. If a signing key is compromised, suspend publication and automatic updates, rotate trust independently, investigate installed packages and reassess previously signed releases. See [production admission](docs/PRODUCTION.md) and [support](SUPPORT.md).
