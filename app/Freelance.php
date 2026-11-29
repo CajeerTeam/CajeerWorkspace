@@ -38,7 +38,7 @@ function freelanceCommand(PDO $db,array $user,string $key,string $act,array $f):
         $old=query($db,'SELECT fingerprint,object_id FROM action_log WHERE actor_id=? AND request_key=?',[$actor,$key])->fetch();
         if($old){if(!hash_equals($old['fingerprint'],$digest))throw new Problem('Повторный запрос изменён.',409);return (int)$old['object_id'];}
         if($act==='freelance.package'){
-            $title=word($f['title']??'',180,'Пакет');$scope=word($f['scope']??'',2000,'Объём');$currency=choice($f['currency']??'',array_flip(CURRENCIES));
+            $title=word($f['title']??'',180,'Пакет');$scope=criteriaText($f['scope']??'');if(preg_match_all('/./us',$scope)>2000)throw new Problem('Объём пакета: до 2000 символов.');$currency=choice($f['currency']??'',array_flip(CURRENCIES));
             $price=moneyMinor($f['price']??'');$advance=freelanceOptionalMoney($f['advance']??'');$monthly=freelanceOptionalMoney($f['monthly']??'');$service=word($f['service_scope']??'',800,'Обслуживание',false);$days=workloadInt($f['payment_days']??'',1,90);
             if($advance>$price||(($monthly===0)!==($service==='')))throw new Problem('Проверьте аванс и условия обслуживания.');
             $id=1+(int)query($db,'SELECT COALESCE(MAX(number),0) FROM freelance_packages WHERE organization_id=?',[$org])->fetchColumn();

@@ -107,6 +107,10 @@ function handlePost(PDO $db, ?array $user): never {
     }
     if (!empty($_SESSION['guest_id'])) {
         if ($act==='logout') authLogout($db);
+        if (in_array($act,['guest.reminder.consent','guest.reminder.read'],true)) {
+            if (($_SESSION['auth_kind']??null)!=='oidc') throw new Problem('Требуется вход ID.',403);
+            clientReminderGuest($db,(int)$_SESSION['guest_id'],hash('sha256',$_SESSION['oidc_handle']),$act,$_POST);go('guest');
+        }
         if ($act==='guest.pm') {
             if (($_SESSION['auth_kind']??null)!=='oidc') throw new Problem('Требуется вход ID.',403);
             pmGuestDecision($db,(int)$_SESSION['guest_id'],numberId($_POST['id']??0),choice($_POST['decision']??'',['accept'=>'','return'=>''])==='accept',word($_POST['note']??'',1000,'Комментарий',false),hash('sha256',$_SESSION['oidc_handle']));
@@ -331,6 +335,10 @@ function handlePost(PDO $db, ?array $user): never {
             $pid=$projectId();$id=prepCommand($db,$user,$pid,$key,$act,$_POST);$_SESSION['notice']='Операция сохранена.';go('preparation',$act==='prep.template'?['project'=>$pid]:['project'=>$pid,'id'=>$id]);
         case 'contract.authority': case 'contract.revoke': case 'contract.control': case 'contract.create': case 'contract.revise': case 'contract.attach': case 'contract.detach': case 'contract.activate': case 'contract.obligation': case 'contract.decide':
             $pid=$projectId();$cid=contractCommand($db,$user,$pid,$key,$act,$_POST);$_SESSION['notice']='Карточка договора сохранена.';go('contracts',['project'=>$pid,'id'=>$cid]);
+        case 'client.estimate':
+            $oid=clientEstimate($db,$user,$key,$_POST);go('clients',['id'=>$oid]);
+        case 'client.reminder.send':
+            $oid=numberId($_POST['order_id']??0);clientReminderSend($db,$user,$oid,numberId($_POST['guest_id']??0),word($_POST['action_key']??'',64,'Действие'),word($_POST['fingerprint']??'',64,'Предпросмотр'));$_SESSION['notice']='Напоминание доставлено в кабинет клиента.';go('clients',['id'=>$oid]);
         case 'freelance.package': case 'freelance.offer': case 'freelance.bill': case 'freelance.stop': case 'freelance.discard':
             $oid=freelanceCommand($db,$user,$key,$act,$_POST); $_SESSION['notice']='Условия или счёт сохранены.'; go('clients',$act==='freelance.package'?[]:['id'=>$oid]);
         case 'capacity.calendar': case 'capacity.assign': case 'capacity.transfer':
@@ -689,6 +697,7 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             break;
         case 'clients':
             $id=optionalId($_GET['id']??''); $data=clientsPage($db,$user,$id,numberId($_GET['n']??1)); $data['freelance']=freelancePageData($db,$user,$data['order']??null);
+            if($id!==null){$data['experience']=clientExperienceData($db,$data['order']);$data['reminderRecipients']=clientReminderRecipients($db,$data['order']);$data['reminderLog']=clientReminderLog($db,$data['order']);}
             if($id===null) foreach(array_slice($data['orders'],0,50) as $o) { $overdue=array_filter(freelanceBills($db,$o),fn($b)=>$b['overdue']); if($overdue)$data['freelanceOverdue'][(int)$o['id']]=count($overdue); }
             if ($id!==null && ($_SESSION['client_token_order']??null)===$id) { $data['clientToken']=$_SESSION['client_token']??null; unset($_SESSION['client_token'],$_SESSION['client_token_order'],$_SESSION['retention_link']); }
             break;

@@ -45,7 +45,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_frozen_sql_even_with_recomputed_manifest(self):
         raw=candidate.archive_payload(self.new,candidate.NEW); raw.pop('SHA256SUMS')
-        for name in ('database/001.sql','database/postgresql/036.sql','database/051.sql','database/postgresql/051.sql','database/052.sql','database/postgresql/052.sql','database/053.sql','database/postgresql/053.sql'):
+        for name in ('database/001.sql','database/postgresql/036.sql','database/051.sql','database/postgresql/051.sql','database/052.sql','database/postgresql/052.sql','database/053.sql','database/postgresql/053.sql','database/054.sql','database/postgresql/054.sql'):
             changed=dict(raw); changed[name]+=b'\n-- unauthorized change\n'
             with self.assertRaises(ValueError): release.validate_payload(changed)
         self.assertEqual(len(candidate.FREEZE['migrations']),2*candidate.SCHEMA)
@@ -76,8 +76,8 @@ class CandidateTests(unittest.TestCase):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
         after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
-        after['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('catalog_services','catalog_sites','catalog_shifts')})
-        after['sequences'].update({k:{'last_value':1,'is_called':False} for k in ('catalog_services_id_seq','catalog_shifts_id_seq')})
+        after['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('client_reminder_consent','client_reminder_deliveries')})
+        after['sequences'].update({k:{'last_value':1,'is_called':False} for k in ('client_reminder_deliveries_id_seq',)})
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4
         self.assertFalse(candidate.migrated_matches(before,after))
@@ -103,7 +103,7 @@ class CandidateTests(unittest.TestCase):
             with closing(sqlite3.connect(db)) as c, c:
                 current=c.execute('PRAGMA user_version').fetchone()[0]
                 if version==candidate.NEW and candidate.OLD_SCHEMA!=candidate.SCHEMA and current==candidate.OLD_SCHEMA and upgrade:
-                    sql=ROOT/'database/053.sql';c.executescript(sql.read_text());c.execute('INSERT INTO schema_migrations(version,sha256,origin) VALUES(?,?,?)',(53,recovery.digest(sql),'applied'));c.execute('PRAGMA user_version=53')
+                    sql=ROOT/'database/054.sql';c.executescript(sql.read_text());c.execute('INSERT INTO schema_migrations(version,sha256,origin) VALUES(?,?,?)',(54,recovery.digest(sql),'applied'));c.execute('PRAGMA user_version=54')
                 self.assertEqual(c.execute('PRAGMA user_version').fetchone()[0],candidate.SCHEMA if version==candidate.NEW else candidate.OLD_SCHEMA)
         with patch.dict(os.environ,{'WORKSPACE_RECOVERY_OFFLINE':'1','WORKSPACE_DB':'sqlite'}),patch.object(candidate,'smoke',side_effect=smoke):
             result=candidate.switch(managed,candidate.NEW,backup,sha,data,objects)

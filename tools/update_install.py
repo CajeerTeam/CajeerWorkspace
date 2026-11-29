@@ -155,9 +155,12 @@ def controls(before, after, target_schema):
     require(after['schema']==target_schema,'Target schema not ready')
     if before['schema']==target_schema:
         require(before==after,'Unexpected changes to same-schema data')
+    elif before['schema']==53 and target_schema==54:
+        import candidate
+        require(candidate.migrated_matches(before,after),'Migration 54 changed existing data or control totals')
     elif before['schema']==52 and target_schema==53:
         import candidate
-        require(candidate.migrated_matches(before,after),'Migration 53 changed existing data or control totals')
+        require(candidate.migrated_52_to_53_matches(before,after),'Migration 53 changed existing data or control totals')
     elif before['schema']==51 and target_schema==52:
         import candidate
         require(candidate.migrated_51_to_52_matches(before,after),'Migration 52 changed existing data or control totals')

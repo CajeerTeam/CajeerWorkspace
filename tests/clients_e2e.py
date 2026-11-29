@@ -1,5 +1,6 @@
 """HTTP acceptance of the owner workflow and cross-tenant/role restrictions."""
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from web_e2e import Browser, application, cli, expect, fields
@@ -32,6 +33,15 @@ def run(tmp):
         expect(owner.post(order,'client.publish')[0]==200,'proposal published')
         expect(b'100,50 EUR' in owner.call(order)[1],'estimate amount visible')
         expect(forged(dev,order,'client.publish',order_id=1,offer_id=1,version=3)[0]==403,'forged publish denied')
+        expect('Сводная карточка заказа'.encode() in owner.call(order)[1],'order summary')
+        expect('Согласовать предложение'.encode() in owner.call(order)[1],'client action')
+        expect(owner.post(path,'client.request',project_id=1,contact_id=1,title='Brief',request_text='New work')[0]==200,'second order')
+        second=path+'&id=2'
+        estimate=fields(owner.call(second)[1],'client.estimate')|dict(title='Work',scope='Build and accept',currency='EUR',price='200',advance='40',monthly='0',service_scope='',payment_days='14',due_on=(datetime.now(timezone.utc)+timedelta(days=14)).date().isoformat(),first_service_on='')
+        expect(owner.call(second,estimate)[0]==200,'atomic brief estimate')
+        expect(owner.call(second,estimate)[0]==200,'repeat brief estimate')
+        expect(b'200,00 EUR' in owner.call(second)[1],'draft amount')
+        expect(forged(dev,second,'client.estimate',order_id=2,title='No')[0]==403,'estimate role denied')
         expect(owner.post('?p=team','org.create',name='Other')[0]==200,'second organization')
         expect(owner.call(order)[0]==404,'other organization cannot read order')
         expect(b'PRIVATE' not in owner.call(path)[1],'directory isolated')
