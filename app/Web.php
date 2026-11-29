@@ -188,6 +188,14 @@ function handlePost(PDO $db, ?array $user): never {
         case 'profile.save':
             saveWorkModes($db,$user,$_POST['modes']??null,word($_POST['previous']??'',80,'Предыдущий выбор'));
             $_SESSION['notice']='Рабочие профили сохранены.'; go('overview');
+        case 'market.query.save':
+            marketSaveQuery($db,$user,$_POST); go('market');
+        case 'market.query.delete':
+            marketDeleteQuery($db,$user,numberId($_POST['id']??0)); go('market');
+        case 'market.digest.save':
+            marketSaveDigest($db,$user,$_POST,time()); go('market');
+        case 'market.digest.read':
+            marketNotificationRead($db,$user,numberId($_POST['event']??0),time()); go('market');
         case 'market.source':
             marketSubscribe($db,$user,choice($_POST['source']??null,marketSources()),choice($_POST['enable']??null,['0'=>'','1'=>''])==='1'); go('market');
         case 'market.follow':

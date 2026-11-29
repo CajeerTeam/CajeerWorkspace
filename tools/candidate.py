@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release switch for the schema-56 release candidate (POSIX)."""
+"""Offline release switch for the schema-57 release candidate (POSIX)."""
 import argparse
 import fcntl
 import json
@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '2.0.0', '2.1.0'
-OLD_SCHEMA, SCHEMA = 55, 56
+OLD, NEW = '2.1.0', '2.1.1'
+OLD_SCHEMA, SCHEMA = 56, 57
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -233,7 +233,21 @@ def migrated_55_to_56_matches(before, after):
     return recovery.canonical(a)==recovery.canonical(b)
 
 
-migrated_matches = migrated_55_to_56_matches
+def migrated_56_to_57_matches(before, after):
+    if before.get('schema')!=56 or after.get('schema')!=57: return False
+    if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects')): return False
+    old,new=before['tables'],after['tables']
+    added={'market_event_posts','market_queries','market_digest_settings','market_notifications'}
+    if set(new)!=set(old)|added or any(new[k]['rows']!=0 for k in added): return False
+    if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'): return False
+    if old['schema_migrations']['rows']!=56 or new['schema_migrations']['rows']!=57: return False
+    a,b=before['sequences'],after['sequences']
+    if isinstance(a,dict):
+        return isinstance(b,dict) and set(b)==set(a)|{'market_queries_id_seq'} and all(b[k]==v for k,v in a.items()) and b['market_queries_id_seq']=={'last_value':1,'is_called':False}
+    return recovery.canonical(a)==recovery.canonical(b)
+
+
+migrated_matches = migrated_56_to_57_matches
 
 
 def migrated_54_to_55_matches(before, after):
@@ -338,7 +352,7 @@ def switch(root, target, backup, backup_sha, data, objects):
         if target==OLD:
             # Rollback requires the exact pre-upgrade schema and state.
             try: restored=old_snapshot(old_folder,backend,data,objects,env)
-            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of schema 55 using {OLD} recovery tools') from exc
+            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of schema 56 using {OLD} recovery tools') from exc
             require(recovery.canonical(restored)==recovery.canonical(before),'Restored state differs from pre-upgrade backup')
             smoke(old_folder,OLD,env)
             require(recovery.canonical(old_snapshot(old_folder,backend,data,objects,env))==recovery.canonical(before),'Restored state changed')
@@ -346,14 +360,14 @@ def switch(root, target, backup, backup_sha, data, objects):
             try: old_live=old_snapshot(old_folder,backend,data,objects,env)
             except ValueError:
                 require(recorded,'Cannot resume migration without recorded pre-upgrade state')
-                require(migrated_55_to_56_matches(before,live_snapshot(backend,data,objects)),'Migrated state differs from backup; use reviewed recovery')
+                require(migrated_matches(before,live_snapshot(backend,data,objects)),'Migrated state differs from backup; use reviewed recovery')
             else:
                 require(recovery.canonical(old_live)==recovery.canonical(before),'Live state differs from pre-upgrade backup; use reviewed recovery')
                 smoke(old_folder,OLD,env)
                 if not recorded:
                     recovery.write(journal,recovery.canonical(identity)); recovery.fsync_dir(root)
             smoke(root/'releases'/NEW,NEW,env,upgrade=True)
-            require(migrated_55_to_56_matches(before,live_snapshot(backend,data,objects)),'Unexpected state after migration; keep writers stopped and recover')
+            require(migrated_matches(before,live_snapshot(backend,data,objects)),'Unexpected state after migration; keep writers stopped and recover')
         verify_trees(root)
         set_pointer(root,target)
         return {'status':'switched','previous':active,'current':target,'schema':SCHEMA if target==NEW else OLD_SCHEMA,'snapshot_match':True,'backup_sha256':backup_sha,'service_ready':False}

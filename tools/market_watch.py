@@ -122,7 +122,7 @@ class Redirects(request.HTTPRedirectHandler):
 
 def fetch(job, url, conditional=False):
     checked_url(url, job['source'], job['remote'], True)
-    headers = {'User-Agent': 'CajeerWorkspace/2.1 public order monitor', 'Accept': 'application/rss+xml, application/xml, text/html;q=0.8', 'Accept-Encoding': 'identity'}
+    headers = {'User-Agent': 'CajeerWorkspace/2.1.1 public order monitor', 'Accept': 'application/rss+xml, application/xml, text/html;q=0.8', 'Accept-Encoding': 'identity'}
     if conditional:
         for key, header in [('etag', 'If-None-Match'), ('modified', 'If-Modified-Since')]:
             if job.get(key):
@@ -139,6 +139,10 @@ def fetch(job, url, conditional=False):
 
 def clean(text):
     return ' '.join(text.split())
+
+
+def search_text(parts):
+    return clean(''.join(c if c.isprintable() else ' ' for c in ''.join(parts)))[:500]
 
 
 def fingerprint(parts):
@@ -186,7 +190,7 @@ def feed_items(xml, site):
         count = int(item.findtext('{http://purl.org/rss/1.0/modules/slash/}comments', '0'))
         if count < 0 or when.tzinfo is None:
             raise ValueError('Некорректные метаданные RSS')
-        rows[remote] = dict(id=remote, title=title[:400], url=url, published=int(when.timestamp()), replies=count, hash=fingerprint(parser.parts))
+        rows[remote] = dict(id=remote, title=title[:400], url=url, published=int(when.timestamp()), replies=count, hash=fingerprint(parser.parts), text=search_text(parser.parts))
     if len(rows) > 100:
         raise ValueError('Слишком много записей RSS')
     return sorted(rows.values(), key=lambda r: (r['published'], r['id']))
@@ -200,6 +204,7 @@ class ThreadPage(HTMLParser):
         self.stack, self.title, self.posts, self.pages = [], [], {}, {1: url}
         self.post, self.body, self.heading, self.nav, self.message = None, 0, 0, 0, 0
         self.parts = []
+        self.texts = {}
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -251,6 +256,7 @@ class ThreadPage(HTMLParser):
             _, marker = self.stack.pop()
             if marker == 'body':
                 self.posts[self.post] = fingerprint(self.parts)
+                self.texts[self.post] = search_text(self.parts)
                 self.body = 0
             elif marker == 'post':
                 self.post = None
@@ -267,8 +273,9 @@ class ThreadPage(HTMLParser):
 def retry_seconds(value):
     if not value:
         return 0
-    if value.isdigit():
-        return min(604800, int(value[:10]))
+    if value.isascii() and value.isdigit():
+        digits = value.lstrip('0') or '0'
+        return min(253402300799, int(digits)) if len(digits)<=12 else 253402300799
     try:
         return max(0, int((parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()))
     except (ValueError, TypeError, OverflowError):
@@ -284,6 +291,7 @@ def observe(job, read=fetch):
         page.feed(text)
         page.close()
         title, posts = page.result()
+        texts = page.texts.copy()
         last = max(page.pages)
         if last > 1:
             last_url = checked_url(page.pages[last], job['source'], job['remote'], True)
@@ -293,6 +301,7 @@ def observe(job, read=fetch):
             tail.close()
             _, more = tail.result()
             posts.update(more)
+            texts.update(tail.texts)
         sample = 0
         if last > 2:
             sample = min(max(int(job.get('middle', 2)), 2), last-1)
@@ -304,7 +313,8 @@ def observe(job, read=fetch):
             middle.close()
             _, chunk = middle.result()
             posts.update(chunk)
-        return dict(status='ok', title=title, posts=posts, last=last, sample=sample)
+            texts.update(middle.texts)
+        return dict(status='ok', title=title, posts=posts, texts=texts, last=last, sample=sample)
     except error.HTTPError as e:
         if e.code == 304 and not job['remote'] and (job.get('etag') or job.get('modified')):
             return {'status': 'same'}
@@ -315,7 +325,7 @@ def observe(job, read=fetch):
 
 def cli(action, payload=None):
     proc = subprocess.run([os.environ.get('PHP_BIN', 'php'), str(ROOT/'bin/workspace'), 'market:'+action],
-                          input=json.dumps(payload) if payload is not None else '', text=True, capture_output=True, timeout=60)
+                          input=json.dumps(payload, ensure_ascii=False) if payload is not None else '', text=True, capture_output=True, timeout=60)
     if proc.returncode:
         raise RuntimeError('Workspace отказал в операции '+action)
     return json.loads(proc.stdout)
@@ -348,6 +358,7 @@ def main():
             status = cli('finish', {**identity, 'status': 'error', 'error': 'Workspace отклонил наблюдение'})
         print(job['source'], job['remote'] or 'rss', status, flush=True)
         failures += int(status == 'error')
+    print("digests", cli("digest"), flush=True)
     return int(failures != 0)
 
 

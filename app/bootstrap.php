@@ -83,6 +83,7 @@ require_once __DIR__ . '/BotsSupport.php';
 
 require_once __DIR__ . '/WorkProfiles.php';
 require_once __DIR__ . '/Market.php';
+require_once __DIR__ . '/MarketNotifications.php';
 require_once __DIR__ . '/Today.php';
 
 require_once __DIR__ . '/Connected.php';

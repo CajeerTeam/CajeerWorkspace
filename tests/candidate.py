@@ -89,13 +89,13 @@ class CandidateTests(unittest.TestCase):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
         after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
-        for name in ('workspace_profiles','market_subscriptions','market_topics','market_follows','market_polls','market_events','market_task_links','market_post_state'):
+        for name in ('market_event_posts','market_queries','market_digest_settings','market_notifications'):
             after['tables'][name]={'rows':0,'sha256':'0'*64}
-        for name in ('market_topics_id_seq','market_events_id_seq'):
+        for name in ('market_queries_id_seq',):
             after['sequences'][name]={'last_value':1,'is_called':False}
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4
-        self.assertFalse(candidate.migrated_55_to_56_matches(before,after))
+        self.assertFalse(candidate.migrated_matches(before,after))
         old=copy.deepcopy(before);old['schema']=54;old['tables']['schema_migrations']['rows']=54
         migrated=copy.deepcopy(old);migrated['schema']=55;migrated['tables']['schema_migrations']['rows']=55
         migrated['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('portfolio_scenarios','accountant_grants','accountant_reviews')})

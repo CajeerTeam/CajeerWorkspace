@@ -10,6 +10,7 @@ $utc=static fn($at)=>$at?gmdate('d.m.Y H:i',(int)$at).' UTC':'Ещё не про
 <?php if($s['last_error']): ?><small role="status"><?= h($s['last_error']) ?>. Следующая попытка · <?= h($utc($s['next_at'])) ?></small><?php endif; endif ?></div>
 <button class="secondary compact"><?= $s?'Отключить площадку':'Подключить площадку' ?></button></form>
 <?php endforeach ?><p class="muted">При отключении площадки снимаются ваши подписки на её темы в этой организации.</p></section>
+<?php require __DIR__.'/market_notifications.php'; ?>
 <?php if($subscriptions): ?>
 <form class="panel inset" method="get"><input type="hidden" name="p" value="market">
 <label>Заголовок темы<input name="q" maxlength="100" value="<?= h($marketFilter['q']) ?>"></label>
@@ -20,7 +21,7 @@ $utc=static fn($at)=>$at?gmdate('d.m.Y H:i',(int)$at).' UTC':'Ещё не про
 <section class="panel inset"><h2>Изменения в заказах</h2>
 <?php if(!$events): ?><p>Событий по выбранным условиям пока нет.</p><?php endif ?>
 <?php $shown=[]; foreach($events as $event): $key=$event['source_key']; if((int)$event['id']>(int)$event['read_event'])$shown[$key]??=(int)$event['id']; ?>
-<article class="market-event"><strong><?= h(MARKET_KINDS[$event['kind']]) ?></strong> · <a href="<?= h($event['url']) ?>" rel="noreferrer"><?= h($event['title']) ?></a>
+<article class="market-event"><strong><?= h(MARKET_KINDS[$event['kind']]) ?></strong> · <a href="<?= h(marketEventUrl($event)) ?>" rel="noreferrer"><?= h($event['title']) ?></a>
 <small><?= h($marketSources[$key]['name']) ?> · <?= h($utc($event['observed_at'])) ?> · <?= h($event['detail']) ?><?= $event['id']>$event['read_event']?' · не прочитано':'' ?></small></article>
 <?php endforeach; foreach($shown as $key=>$id): ?><form method="post"><?php formFields('market.read') ?><input type="hidden" name="event" value="<?= $id ?>"><button class="secondary compact">Прочитано до этого события · <?= h($marketSources[$key]['name']) ?></button></form><?php endforeach ?>
 <?php if($nextEvent): ?><a href="<?= h(url('market',$marketFilter+['before'=>$nextEvent])) ?>">Предыдущие события</a><?php endif ?></section>

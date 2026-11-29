@@ -82,6 +82,59 @@ function mkMarket(PDO $db,array $dev,array $owner,int $project): void {
     marketSubscribe($db,$dev,'spigot',false);
     mkCheck(!marketPage($db,$dev,[])['events']&&!query($db,'SELECT 1 FROM market_follows WHERE user_id=?',[$dev['id']])->fetchColumn(),'unsubscribe removes private follows');
 }
+function mkNotifications(PDO $db,array $dev,array $owner): void {
+    // Use the independent Black-Minecraft section; previous scenario retains Spigot backoff.
+    $now=(new \DateTimeImmutable('2034-01-01 22:00:00 UTC'))->getTimestamp();
+    marketSubscribe($db,$dev,'black',true);marketSubscribe($db,$owner,'black',true);
+    $php=['name'=>'PHP','keywords'=>'PHP, плагин','work_type'=>'development','source_key'=>'black'];
+    marketSaveQuery($db,$dev,$php);marketSaveQuery($db,$dev,$php);
+    marketSaveQuery($db,$dev,['name'=>'Все разработки','keywords'=>'','work_type'=>'development','source_key'=>'black']);
+    marketSaveQuery($db,$owner,['name'=>'Дизайн','keywords'=>'','work_type'=>'design','source_key'=>'black']);
+    marketSaveDigest($db,$dev,['interval_minutes'=>'15','timezone'=>'UTC','quiet_start'=>'22:00','quiet_end'=>'07:00','include_followed'=>'1'],$now);
+    marketSaveDigest($db,$owner,['interval_minutes'=>'15','timezone'=>'UTC','quiet_start'=>'','quiet_end'=>''],$now);
+    $rule=marketPage($db,$dev,[])['marketQueries'][0];
+    mkDenied(fn()=>marketSaveQuery($db,$owner,array_replace($php,['id'=>$rule['id']])),404);
+    marketDeleteQuery($db,$owner,(int)$rule['id']);
+    mkCheck(count(marketPage($db,$dev,[])['marketQueries'])===2,'private query CRUD and replay');
+    // Directly claim this source by scheduling all older Spigot work in the future.
+    query($db,"UPDATE market_polls SET next_at=? WHERE source_key='spigot'",[$now+86400]);
+    $job=marketClaim($db,$now);mkCheck($job['source']==='black'&&$job['remote']===0,'new feed claim');
+    $item=['id'=>91,'url'=>'https://black-minecraft.com/threads/job.91/','title'=>'Нужен специалист','text'=>'ПЛАГИН на PHP','hash'=>hash('sha256','body'),'published'=>$now-120,'replies'=>0];
+    $design=array_replace($item,['id'=>92,'url'=>'https://black-minecraft.com/threads/job.92/','title'=>'Дизайн','text'=>'Figma','hash'=>hash('sha256','design')]);
+    $observation=$job+['status'=>'ok','items'=>[$item,$design],'etag'=>'"b"'];
+    mkCheck(marketFinish($db,$observation,$now)==='ok'&&marketFinish($db,$observation,$now)==='superseded','fenced delivery');
+    mkCheck(marketPage($db,$dev,[])['digestPending']===1&&marketPage($db,$owner,[])['digestPending']===1,'distinct personal matches, overlap deduplicated');
+    mkCheck(marketDeliverDigests($db,$now+899)['events']===0,'interval not elapsed');
+    $delivery=marketDeliverDigests($db,$now+900);mkCheck($delivery['events']===1&&$delivery['quiet_deferred']===1,'one delivered, one quiet');
+    $ownerPage=marketPage($db,$owner,[]);mkCheck($ownerPage['digestEvents'][0]['title']==='Дизайн'&&$ownerPage['digestUnread']===1,'personal result');
+    mkCheck(marketDeliverDigests($db,$now+900)['events']===0,'repeated digest is idempotent');
+    $end=$now+9*3600;mkCheck(marketDeliverDigests($db,$end)['events']===1,'quiet hours release');
+    $devPage=marketPage($db,$dev,[]);$event=$devPage['digestEvents'][0];
+    mkCheck(count(json_decode($event['matches'],true))===2&&$event['title']==='Нужен специалист','two matching rules, one event');
+    mkDenied(fn()=>marketNotificationRead($db,$owner,(int)$event['event_id'],$end),404);
+    marketNotificationRead($db,$dev,(int)$event['event_id'],$end);marketNotificationRead($db,$dev,(int)$event['event_id'],$end);
+    mkCheck(marketPage($db,$dev,[])['digestUnread']===0,'individual read idempotent');
+    $topic=(int)query($db,"SELECT id FROM market_topics WHERE source_key='black' AND remote_id=91")->fetchColumn();
+    marketFollow($db,$dev,$topic,true);
+    $feed=marketClaim($db,$end); // feed is due before the thread only if it has an earlier next_at
+    if($feed['remote']===0){marketFinish($db,$feed+['status'=>'same'],$end);$feed=marketClaim($db,$end);}
+    mkCheck($feed['remote']===91,'thread claim');
+    marketFinish($db,$feed+['status'=>'ok','title'=>'Нужен специалист','posts'=>[101=>hash('sha256','original')]],$end);
+    $job=marketClaim($db,$end+900);if($job['remote']===0){marketFinish($db,$job+['status'=>'same'],$end+900);$job=marketClaim($db,$end+900);}
+    marketFinish($db,$job+['status'=>'ok','title'=>'Нужен специалист','posts'=>[101=>hash('sha256','edited'),102=>hash('sha256','reply')]],$end+900);
+    mkCheck(marketPage($db,$dev,[])['digestPending']===2&&marketPage($db,$owner,[])['digestPending']===0,'followed messages private');
+    marketDeliverDigests($db,$end+1800);$page=marketPage($db,$dev,[]);
+    mkCheck(marketEventUrl($page['digestEvents'][0])==='https://black-minecraft.com/posts/102/'&&marketEventUrl($page['digestEvents'][1])==='https://black-minecraft.com/posts/101/','exact new and edited post links');
+    marketFollow($db,$dev,$topic,false);mkCheck(count(marketPage($db,$dev,[])['digestEvents'])===1,'unfollow hides thread notifications');
+    $job=marketClaim($db,$end+1800);mkCheck($job['source']==='black'&&$job['remote']===0,'feed due');
+    marketFinish($db,$job+['status'=>'error','error'=>'HTTP 429','retry'=>3600,'site_pause'=>true],$end+1800);
+    $stats=marketStatus($db,$end+1801)['sources']['black'];mkCheck($stats['errors']===1&&$stats['paused']===1&&$stats['ready']===0&&$stats['retry_at']===$end+5400,'operator reports backoff');
+    mkCheck(marketClaim($db,$end+5399)===null,'no early retry');
+    $job=marketClaim($db,$end+5400);mkCheck($job['source']==='black','retry allowed at deadline');
+    marketFinish($db,$job+['status'=>'same'],$end+5400);
+    marketSubscribe($db,$dev,'black',false);mkCheck(!marketPage($db,$dev,[])['digestEvents'],'unsubscribe removes notifications');
+    marketSubscribe($db,$owner,'black',false);
+}
 function mkAdditionalSource(PDO $db,array $owner,string $tmp): void {
     $url='https://jobs.example.org/forums/jobs.25/';
     $config=$tmp.'/forums.json';
@@ -115,7 +168,7 @@ try {
     $o=organizationUser($db,['id'=>1,'name'=>'Owner']);$d=organizationUser($db,['id'=>2,'name'=>'Dev']);
     $project=createProject($db,$o,bin2hex(random_bytes(16)),['title'=>'Agency','kind'=>'internal']);changeMembership($db,$o,'project',$project,2,true);
     if(in_array('--postgres',$argv,true)){migrateToPostgres($tmp.'/previous.sqlite');$db=postgresConnect();}
-    mkPersonal($db,$d,$o);mkMarket($db,$d,$o,$project);mkAdditionalSource($db,$o,$tmp);
+    mkPersonal($db,$d,$o);mkMarket($db,$d,$o,$project);mkAdditionalSource($db,$o,$tmp);mkNotifications($db,$d,$o);
     echo "OK · $checks market and combined profile checks\n";
 } finally {
     $db=null;

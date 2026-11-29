@@ -25,6 +25,8 @@ class MarketTests(unittest.TestCase):
     def test_feed_and_changes(self):
         item=watch.feed_items(XML,'spigot')[0]
         self.assertEqual((item['id'],item['replies'],item['title']),(17,3,'Заказ PHP'))
+        self.assertIn('offer',item['text'])
+        self.assertEqual(len(watch.search_text(['a'*1000])),500)
         self.assertNotEqual(item['hash'],watch.feed_items(XML.replace('/terms','/terms2'),'spigot')[0]['hash'])
         self.assertEqual(item['hash'],watch.feed_items(XML.replace('One ','One   '),'spigot')[0]['hash'])
         for xml in ('<html/>','<!DOCTYPE rss>'+XML,XML.replace('spigotmc.ru','example.org'),XML.replace('/order.17/','/order.17/?q=x')):
@@ -40,6 +42,7 @@ class MarketTests(unittest.TestCase):
         result=watch.observe(dict(url=URL,source='spigot',remote=17,middle=3),read)
         self.assertEqual(calls,[URL,URL+'page-8',URL+'page-3'])
         self.assertEqual((result['last'],result['sample'],set(result['posts'])),(8,3,{'11','80','33'}))
+        self.assertEqual(result['texts'],{'11':'First','80':'Latest','33':'Earlier'})
         def digest(value,author):
             p=watch.ThreadPage(URL,17);p.feed(html(11,value,author=author));p.close()
             return p.result()[1]['11']
@@ -97,6 +100,8 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(watch.observe(job,response(304)),{'status':'same'})
         err=watch.observe(job,response(429))
         self.assertEqual((err['status'],err['retry'],err['site_pause']),('error',1800,True))
+        self.assertEqual(watch.retry_seconds('1209600'),1209600)
+        self.assertEqual(watch.retry_seconds('000000000000000001'),1)
         self.assertEqual(watch.observe(job,lambda *args:('<html>sign in</html>',{}))['status'],'error')
         for url in (URL.replace('spigotmc.ru','example.com'),URL.replace('17','18'),URL+'?redirect=1'):
             with self.assertRaises(ValueError):watch.checked_url(url,'spigot',17,True)
