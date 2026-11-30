@@ -41,4 +41,4 @@ function clientStageFields(array $s=[]): void { clientInput('title','Этап',$
 <?php foreach ($grants as $g): ?><div class="splitrow"><span><?= h($g['email']) ?> · <?= $g['revoked_at']?'отозвано':($g['accepted_at']?($g['access_until']>time()?'активно':'доступ истёк'):($g['expires_at']>time()?'ожидает':'код истёк')) ?></span><?php if (!$g['revoked_at']): ?><form method="post"><?php clientForm('client.revoke',['order_id'=>$oid,'guest_id'=>$g['id']]); ?><button class="secondary">Отозвать</button></form><?php endif ?></div><?php endforeach ?></section>
 <?php endif ?>
 
-<?php if(isset($order)): ?><p><a href="<?= h(connectedHref('orders',(int)$order['project_id'],(int)$order['id'])) ?>">Постоянная ссылка заказа и связи</a></p><?php endif ?>
+<?php if(isset($order)): ?><p><a href="<?= h(url('business_trace',['project'=>$order['project_id'],'order'=>$order['id']])) ?>">Связи договора, приёмки и расчётов</a></p><p><a href="<?= h(connectedHref('orders',(int)$order['project_id'],(int)$order['id'])) ?>">Постоянная ссылка заказа и связи</a></p><?php endif ?>

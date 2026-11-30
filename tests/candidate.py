@@ -89,7 +89,7 @@ class CandidateTests(unittest.TestCase):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
         after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
-        after['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('catalog_shift_snapshots','catalog_shift_reviews')})
+        after['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('business_order_contracts','business_order_changes','business_order_acts')})
         migrated59=copy.deepcopy(after)
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4

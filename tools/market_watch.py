@@ -122,7 +122,7 @@ class Redirects(request.HTTPRedirectHandler):
 
 def fetch(job, url, conditional=False):
     checked_url(url, job['source'], job['remote'], True)
-    headers = {'User-Agent': 'CajeerWorkspace/2.2.2 public order monitor', 'Accept': 'application/rss+xml, application/xml, text/html;q=0.8', 'Accept-Encoding': 'identity'}
+    headers = {'User-Agent': 'CajeerWorkspace/2.3.0 public order monitor', 'Accept': 'application/rss+xml, application/xml, text/html;q=0.8', 'Accept-Encoding': 'identity'}
     if conditional:
         for key, header in [('etag', 'If-None-Match'), ('modified', 'If-Modified-Since')]:
             if job.get(key):
