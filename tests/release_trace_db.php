@@ -29,6 +29,33 @@ $trace=tracePage($db,$dev,$p,$rid,$dep);gcheck($trace['traceCurrent']&&$trace['t
 $failed=tracePage($db,$dev,$p,$rid,$second);gcheck(count($failed['traceIncidents'])===1&&!$failed['traceCurrent'],'exact failure incident');$iid=(int)$failed['traceIncidents'][0]['id'];gcheck(incidentPage($db,$dev,$p,['id'=>$iid])['incidentTraceJob']===$second,'exact backlink');
 gcheck(tracePage($db,$dev,$p,$rid,$dep,'github',$app)['traceLive']['state']==='matched','live github');$f->wrongAsset=true;gcheck(tracePage($db,$dev,$p,$rid,$dep,'github',$app)['traceLive']['state']==='not_verified','asset drift');$f->wrongAsset=false;
 logsTick($db,100,$logs);$result=tracePage($db,$dev,$p,$rid,$dep,'logs',null,$logs);gcheck(count($result['traceLive']['rows'])===3&&count(array_filter($result['traceLive']['rows'],fn($x)=>$x['local_receipt']))===3,'exact scoped logs and matching receipts');gcheck(json_decode($lastQuery['context'],true)===['environment'=>'prod','release_id'=>$rid,'workspace_object'=>$dep,'host_id'=>$host],'exact remote filters');
+if(defined(__NAMESPACE__.'\\DELIVERY_INTEGRATIONS_REGRESSION')){
+    $delivery=deliveryIntegrationPage($db,$owner,$p,$rid,$dep);$rows=$delivery['deliveryRows'];
+    gcheck(count(array_unique(array_column($rows,'provider')))===9,'all delivery adapters');
+    gcheck($rows['github:'.$rid]['state']==='confirmed'&&$rows['aapanel:'.$dep]['state']==='confirmed'&&$rows['servers:'.$dep]['state']==='confirmed','exact release inventory');
+    foreach(['engine','lite','book','forum','bots'] as $type)gcheck($rows[$type.':0']['state']==='unbound',$type.' is not falsely confirmed');
+    deliveryIntegrationAction($db,$owner,$p,$rid,$dep,'snapshot','');
+    $count=(int)query($db,'SELECT COUNT(*) FROM delivery_integration_receipts WHERE project_id=? AND release_id=?',[$p,$rid])->fetchColumn();
+    deliveryIntegrationAction($db,$owner,$p,$rid,$dep,'snapshot','');
+    gcheck((int)query($db,'SELECT COUNT(*) FROM delivery_integration_receipts WHERE project_id=? AND release_id=?',[$p,$rid])->fetchColumn()===$count,'snapshot idempotency');
+    gdeny(fn()=>deliveryIntegrationAction($db,$dev,$p,$rid,$dep,'snapshot',''),403,'read-only cannot persist receipt');
+    gdeny(fn()=>deliveryIntegrationPage($db,$owner,$other,$rid,$dep),404,'release cross project');
+    gdeny(fn()=>deliveryIntegrationAction($db,$owner,$p,$rid,$dep,'github:'.$rid,str_repeat('0',64),$app),409,'stale fingerprint');
+    $f->wrongAsset=true;$fingerprint=deliveryIntegrationFingerprint(deliveryIntegrationPage($db,$owner,$p,$rid,$dep)['deliveryRows']['github:'.$rid]);
+    gdeny(fn()=>deliveryIntegrationAction($db,$owner,$p,$rid,$dep,'github:'.$rid,$fingerprint,$app),409,'GitHub drift');
+    $after=deliveryIntegrationPage($db,$owner,$p,$rid,$dep)['deliveryRows'];
+    gcheck($after['github:'.$rid]['state']==='not_verified'&&$after['github:'.$rid]['last']!==null,'last confirmation survives drift');
+    $f->wrongAsset=false;deliveryIntegrationAction($db,$owner,$p,$rid,$dep,'github:'.$rid,deliveryIntegrationFingerprint($after['github:'.$rid]),$app);
+    gcheck(deliveryIntegrationPage($db,$owner,$p,$rid,$dep)['deliveryGithubCheck']['state']==='matched','resume GitHub read');
+    $fault=static function($method,$url,$headers,$form)use($inventory){if($method==='GET')throw new Problem('fixture unavailable');return $inventory($method,$url,$headers,$form);};
+    infraSync($db,$owner,$host,$fault);
+    $after=deliveryIntegrationPage($db,$owner,$p,$rid,$dep)['deliveryRows'];
+    gcheck($after['aapanel:'.$dep]['state']==='confirmed'&&$after['servers:'.$dep]['state']==='unavailable'&&$after['servers:'.$dep]['last']!==null,'partial infrastructure failure');
+    infraSync($db,$owner,$host,$inventory);
+    $card=deliveryIntegrationPage($db,$owner,$p,$rid,$dep);
+    ob_start();pageView('release_delivery','Delivery',$owner,$card);$rendered=ob_get_clean();
+    gcheck(str_contains($rendered,'Поставка')&&!str_contains($rendered,'sample-cookie'),'delivery card renders without credentials');
+}
 ob_start();pageView('release_trace','Trace',$dev,$result);$html=ob_get_clean();gcheck(str_contains($html,'one.example.test')&&str_contains($html,'deploy.succeeded')&&!str_contains($html,'sample-cookie'),'render');
 if(defined(__NAMESPACE__.'\\ECOSYSTEM_REGRESSION')){
     $service=catalogSave($db,$owner,$p,gkey(),['name'=>'Release service','owner_id'=>1,'backup_id'=>2,'oncall_id'=>1,'runbook'=>'Check release trace']);

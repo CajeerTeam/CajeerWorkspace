@@ -68,6 +68,8 @@ function logsConfigure(PDO $db,array $u,int $project,int $days,bool $active,?cal
    query($db,'INSERT INTO logs_bindings(project_id,organization_id,origin,remote_project,remote_source,source_slug,identity_hash,namespace,retention_days,active,updated_at) VALUES(?,?,?,?,?,?,?,?,?,1,?)',[$project,$u['organization_id'],$c['origin'],$c['remote_project'],$c['remote_source'],$c['source_slug'],$c['identity_hash'],bin2hex(random_bytes(16)),$days,time()]);}
   // Shortened policy must not retain a longer local copy. Increasing it never extends old rows.
   $now=time();query($db,'UPDATE logs_outbox SET expires_at=created_at+? WHERE project_id=? AND expires_at>created_at+?',[$days*86400,$project,$days*86400]);
+  query($db,"DELETE FROM delivery_integration_receipts WHERE project_id=? AND provider='logs' AND target_id IN (SELECT id FROM logs_outbox WHERE project_id=? AND expires_at<=?)",[$project,$project,$now]);
+  query($db,"UPDATE delivery_integration_receipts SET expires_at=(SELECT expires_at FROM logs_outbox WHERE id=delivery_integration_receipts.target_id AND project_id=delivery_integration_receipts.project_id) WHERE project_id=? AND provider='logs' AND target_id IN (SELECT id FROM logs_outbox WHERE project_id=? AND expires_at>?)",[$project,$project,$now]);
   auditEvent($db,$u,$project,'logs.policy',$project,$active?'enabled':'disabled');
  });
 }
@@ -101,6 +103,7 @@ function logsPrune(PDO $db,?int $now=null): int {
   foreach(query($db,"SELECT id,project_id FROM logs_outbox WHERE state IN ('pending','sending') AND created_at<=? AND (lease_until IS NULL OR lease_until<=?)",[$now-LOG_RETRY_WINDOW,$now])->fetchAll() as $r)relOutcome($db,(int)$r['project_id'],'logs',(int)$r['id'],'dead','retry_window');
   query($db,"UPDATE logs_outbox SET state='expired',claim=NULL,lease_until=NULL,error_code='retry_window' WHERE state IN ('pending','sending') AND created_at<=? AND (lease_until IS NULL OR lease_until<=?)",[$now-LOG_RETRY_WINDOW,$now]);
   foreach(query($db,"SELECT id,project_id FROM logs_outbox WHERE state IN ('pending','sending') AND attempts>=? AND (lease_until IS NULL OR lease_until<=?)",[REL_BUDGET,$now])->fetchAll() as $r){query($db,"UPDATE logs_outbox SET state='failed',claim=NULL,lease_until=NULL,error_code='retry_budget' WHERE id=?",[$r['id']]);relOutcome($db,(int)$r['project_id'],'logs',(int)$r['id'],'dead','retry_budget');}
+  query($db,'DELETE FROM delivery_integration_receipts WHERE expires_at IS NOT NULL AND expires_at<=?',[$now]);
   // The reliability journal must not outlive the configured local Logs retention.
   foreach(['integration_journal','integration_failures'] as $table)query($db,"DELETE FROM $table WHERE provider='logs' AND object_id IN (SELECT id FROM logs_outbox WHERE expires_at<=? AND (lease_until IS NULL OR lease_until<=?))",[$now,$now]);
   return query($db,"DELETE FROM logs_outbox WHERE expires_at<=? AND (lease_until IS NULL OR lease_until<=?)",[$now,$now])->rowCount();

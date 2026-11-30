@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline release switch for the schema-62 release candidate (POSIX)."""
+"""Offline release switch for the schema-63 release candidate (POSIX)."""
 import argparse
 import fcntl
 import json
@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '2.3.1', '2.4.0'
-OLD_SCHEMA, SCHEMA = 61, 62
+OLD, NEW = '2.4.0', '2.4.1'
+OLD_SCHEMA, SCHEMA = 62, 63
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -301,8 +301,18 @@ def migrated_61_to_62_matches(before, after):
     return old['schema_migrations']['rows']==61 and new['schema_migrations']['rows']==62
 
 
+def migrated_62_to_63_matches(before, after):
+    if before.get('schema')!=62 or after.get('schema')!=63: return False
+    if any(recovery.canonical(before[k])!=recovery.canonical(after[k]) for k in ('cash','ledger','objects','sequences')): return False
+    old,new=before['tables'],after['tables']
+    added={'delivery_integration_receipts','delivery_integration_checks'}
+    if set(new)!=set(old)|added or any(new[k]['rows']!=0 for k in added): return False
+    if any(new[k]!=v for k,v in old.items() if k!='schema_migrations'): return False
+    return old['schema_migrations']['rows']==62 and new['schema_migrations']['rows']==63
+
+
 def migrated_matches(before, after):
-    return migrated_61_to_62_matches(before, after)
+    return migrated_62_to_63_matches(before, after)
 
 
 def migrated_54_to_55_matches(before, after):
