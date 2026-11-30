@@ -10,6 +10,7 @@ import sys
 import update_schedule as schedule
 import update_install as ui
 import update_package as pkg
+import update_rollout as rollout
 
 require = ui.require
 SITE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}')
@@ -61,9 +62,27 @@ def snapshot(state, site):
                 decision = 'not_approved'
             else:
                 decision = 'approved' if schedule.approval(c,target,instant) else 'not_approved'
+        observed_status=s['status']
+        if 'rollout' in c:
+            require(site==c['rollout']['site'],'Snapshot site does not match rollout inventory')
+            if target:
+                try:
+                    root,_,_,_=rollout.settings(c)
+                    with ui.exclusive(root/'rollout.lock'):
+                        _,_,group=rollout.load(c,target)
+                        gate=rollout.status(group,site)
+                        if gate in ('rollout_halted','waiting_for_pilot_group'):
+                            observed_status=gate
+                            if decision=='approved':decision='not_approved'
+                except BlockingIOError:
+                    observed_status='rollout_busy'
+                    if decision=='approved':decision='not_approved'
+                except (OSError,ValueError,TypeError,KeyError):
+                    observed_status='rollout_unavailable'
+                    if decision=='approved':decision='not_approved'
         return {'format':1,'site':site,'observed_at':instant.isoformat(),'installed_version':installed,
                 'channel':c['channel'],'role':c['role'],'enabled':s['enabled'],'paused':s['paused'],
-                'pending':bool(s['pending']),'status':s['status'],'target_version':target['version'] if target else None,
+                'pending':bool(s['pending']),'status':observed_status,'target_version':target['version'] if target else None,
                 'metadata_sha256':target['metadata_sha256'] if target else None,'package_sha256':target['package_sha256'] if target else None,
                 'checked_at':checked,'decision':decision}
 

@@ -19,6 +19,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import recovery
 import update_install as ui
 import update_package as pkg
+import update_rollout as rollout
+from contextlib import ExitStack
 
 require = ui.require
 UTC = dt.timezone.utc
@@ -48,7 +50,7 @@ def minute(value):
 
 def config(raw):
     fields = {'root','archive_dir','channel','role','timezone','days','start','end','hooks','approval_dir','approval_key','approval_pin','stop_units','pg_restore_database'}
-    require(isinstance(raw, dict) and set(raw) == fields, 'Invalid schedule configuration fields')
+    require(isinstance(raw, dict) and set(raw) in (fields, fields|{'rollout'}), 'Invalid schedule configuration fields')
     require(raw['channel'] in ('stable','preview') and raw['role'] in ('pilot','follower'), 'Invalid channel or rollout role')
     require(isinstance(raw['timezone'],str) and len(raw['timezone'])<=128, 'Invalid timezone'); ZoneInfo(raw['timezone'])
     days = raw['days']; require(isinstance(days,list) and 0<len(days)<=7 and all(type(d) is int and 1<=d<=7 for d in days) and len(set(days))==len(days), 'Days are ISO weekdays 1–7')
@@ -61,6 +63,7 @@ def config(raw):
     require(isinstance(raw['approval_pin'],str) and pkg.HEX.fullmatch(raw['approval_pin']) and recovery.digest(key)==raw['approval_pin'], 'Untrusted pilot approval key')
     require(isinstance(raw['stop_units'],list) and len(raw['stop_units'])<=32 and all(isinstance(u,str) and not u.startswith('-') and re.fullmatch(r'[A-Za-z0-9_.@:-]+\.(?:service|timer|socket|path)',u) for u in raw['stop_units']), 'Invalid systemd units')
     pg=raw['pg_restore_database']; require(pg is None or isinstance(pg,str) and re.fullmatch(r'[A-Za-z0-9_.-]+',pg), 'Invalid restore-test database')
+    if 'rollout' in raw: rollout.settings(raw)
     return raw
 
 def in_window(c, instant):
@@ -180,14 +183,32 @@ def run(state,s,c,lockfd,token):
         s['paused']=True; return event(state,s,c,'recovery_required',j['target'])
     env=dict(os.environ,WORKSPACE_UPDATE_CHANNEL=c['channel'],WORKSPACE_UPDATE_SCHEDULE_TOKEN=token)
     for name in ('WORKSPACE_UPDATE_MAINTENANCE_TOKEN','WORKSPACE_UPDATE_EXPECTED_METADATA','WORKSPACE_GITHUB_RELEASE_TOKEN'): env.pop(name,None)
-    info=None; began=False
+    info=None; began=False; group=None; stack=ExitStack()
     try:
         config(c)
         r=cli(c,env,lockfd,'check'); status=r['status']
-        if status!='compatible': return event(state,s,c,status,r.get('release',{}).get('version'))
+        if status!='compatible':
+            # Recheck the health of a completed grouped installation while it is current.
+            if status=='current' and 'rollout' in c and s['healthy']:
+                h=s['healthy']; info=h['release']; root,_,_,_=rollout.settings(c)
+                try: stack.enter_context(ui.exclusive(root/'rollout.lock'))
+                except BlockingIOError: return event(state,s,c,'rollout_busy',info['version'],notify=False)
+                group=rollout.load(c,info); path,site,data=group
+                if data['halted'] or data['sites'][site]['status']!='healthy': return event(state,s,c,'rollout_halted',info['version'])
+                j=active_journal(state)
+                require(j and j['phase']=='completed' and j['id']==h['transaction'] and j['target']==ui.current(Path(c['root']))==info['version'] and j['metadata_sha256']==info['metadata_sha256'] and j['package_sha256']==info['package_sha256'] and os.environ.get('WORKSPACE_UPDATE_KEY_SHA256')==info['release_key_sha256'],'Completed rollout evidence changed')
+                hook(c,'health',info,env);rollout.mark(path,data,site,'healthy')
+            return event(state,s,c,status,r.get('release',{}).get('version'))
         m=r['release']; info=identity(m); v=info['version']
         require(pkg.VERSION.fullmatch(v) and (m['channel']=='stable' or c['channel']=='preview' and m['channel']=='preview'),'Channel mismatch')
         if v in s['skipped']: return event(state,s,c,'skipped',v)
+        if 'rollout' in c:
+            root,_,_,_=rollout.settings(c)
+            try: stack.enter_context(ui.exclusive(root/'rollout.lock'))
+            except BlockingIOError: return event(state,s,c,'rollout_busy',v,notify=False)
+            group=rollout.load(c,info); path,site,data=group
+            blocked=rollout.status(data,site)
+            if blocked: return event(state,s,c,blocked,v)
         if c['role']=='follower' and not approval(c,info,now()): return event(state,s,c,'waiting_for_pilot',v)
         previous=source_archive(c,state,m,r['installed_version'],r['installed_schema'])
         env['WORKSPACE_UPDATE_EXPECTED_METADATA']=info['metadata_sha256']
@@ -198,6 +219,7 @@ def run(state,s,c,lockfd,token):
         if c['role']=='follower' and not approval(c,info,now()): return event(state,s,c,'waiting_for_pilot',v)
         args=SimpleNamespace(action='install',root=Path(c['root']),previous=previous,data=Path(os.environ['WORKSPACE_DATA']),objects=Path(os.environ['WORKSPACE_OBJECT_DIR']),stop_unit=c['stop_units'],offline_confirmed=True,pg_restore_database=c['pg_restore_database'])
         # Persist intent BEFORE calling any hook that might stop services. A restart is not allowed to guess.
+        if group: rollout.mark(path,data,site,'installing')
         s['pending']={**info,'stage':'quiesce'};s['healthy']=None; began=True;event(state,s,c,'installing',v,notify=False)
         if c['role']=='pilot': revoke(c,info)
         hook(c,'quiesce',info,env)
@@ -209,16 +231,25 @@ def run(state,s,c,lockfd,token):
         for stage in ('start','health','open'):
             s['pending']['stage']=stage;save(state,s,c);hook(c,stage,info,env)
         s['healthy']={'release':info,'transaction':tx,'at':stamp()};s['pending']=None
+        save(state,s,c)
+        if group: rollout.mark(path,data,site,'healthy')
         return event(state,s,c,'pilot_healthy' if c['role']=='pilot' else 'updated',v)
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,subprocess.SubprocessError) as e:
+        if group:
+            try: rollout.mark(path,data,site,'failed')
+            except (OSError,ValueError):
+                s['paused']=True # local pause; shared storage must be repaired before further rollout
+                if began: quarantine(c,info,env)
+                return event(state,s,c,'rollout_journal_failed',info['version'] if info else None)
         if began:
             s['paused']=True
             if not quarantine(c,info,env): return event(state,s,c,'recovery_quiesce_failed',info['version'])
             return event(state,s,c,'recovery_required',info['version'])
         # No writers were stopped; next scheduled tick may retry.
         return event(state,s,c,'check_failed',info['version'] if info else None)
+    finally: stack.close()
 
-def approve(state,s,c,private):
+def approve_local(state,s,c,private):
     require(c['role']=='pilot' and s['enabled'] and not s['paused'] and not s['pending'] and s['healthy'],'No healthy pilot to approve')
     h=s['healthy'];i=h['release']
     try:
@@ -244,8 +275,20 @@ def approve(state,s,c,private):
     ui.atomic_json(approval_path(c,i),{'payload':base64.b64encode(payload).decode(),'signature':base64.b64encode(sig).decode()},0o640)
     return event(state,s,c,'pilot_approved',i['version'])
 
+def approve(state,s,c,private):
+    if 'rollout' not in c: return approve_local(state,s,c,private)
+    require(s['healthy'],'No healthy pilot to approve')
+    root,_,_,_=rollout.settings(c)
+    with ui.exclusive(root/'rollout.lock'):
+        path,site,data=rollout.load(c,s['healthy']['release'])
+        require(not data['halted'] and data['sites'][site]['status']=='healthy' and all(rollout.healthy(r) for r in data['sites'].values() if r['role']=='pilot') and not any(r['status'] in ('installing','failed') for r in data['sites'].values()),'Pilot group not healthy')
+        result=approve_local(state,s,c,private)
+        if result['status']!='pilot_approved': rollout.mark(path,data,site,'failed')
+        return result
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['configure','enable','disable','pause','resume','skip','unskip','status','run','approve','revoke','ack-recovery']);p.add_argument('value',nargs='?');a=p.parse_args();os.umask(0o077)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['configure','enable','disable','pause','resume','skip','unskip','status','run','approve','revoke','ack-recovery','rollout-status']);p.add_argument('value',nargs='?');a=p.parse_args();os.umask(0o077)
     try:
         state=ui.directory(Path(os.environ['WORKSPACE_UPDATE_STATE_DIR']))
         require(os.geteuid()!=0,'Run scheduler as dedicated non-root update operator')
@@ -253,17 +296,24 @@ def main():
             token=secrets.token_hex(32);os.ftruncate(fd,0);os.write(fd,token.encode());os.fsync(fd)
             try:
                 s=load(state); c=load_config(state) if (state/'schedule-config.json').exists() else None
-                require((a.value is not None)==(a.action in ('configure','skip','unskip','approve','revoke')),'Invalid command arguments')
+                require((a.value is not None)==(a.action in ('configure','skip','unskip','approve','revoke','rollout-status')),'Invalid command arguments')
                 if a.action=='configure':
                     require(not s['pending'],'Recover pending installation first');c=config(ui.read_json(trusted_file(a.value),65536));s['enabled']=False;s['healthy']=None;ui.atomic_json(state/'schedule-config.json',c);result=event(state,s,c,'disabled')
                 elif a.action=='status': result={k:v for k,v in s.items() if k not in ('pending','healthy')};result['pending']=bool(s['pending']);result['policy']={k:c[k] for k in ('channel','role','timezone','days','start','end')} if c else None
                 elif a.action=='run' and not c: result=event(state,s,None,'disabled')
                 else:
                     require(c is not None,'Configure scheduler first')
-                    if a.action=='run': result=run(state,s,c,fd,token)
+                    if a.action=='rollout-status': result=rollout.summary(c,a.value)
+                    elif a.action=='run': result=run(state,s,c,fd,token)
                     elif a.action=='approve': result=approve(state,s,config(c),a.value)
                     elif a.action=='revoke':
-                        require(c['role']=='pilot' and pkg.HEX.fullmatch(a.value),'Pilot metadata SHA-256 required');revoke(c,{'metadata_sha256':a.value});s['paused']=True;result=event(state,s,c,'pilot_revoked')
+                        require(c['role']=='pilot' and pkg.HEX.fullmatch(a.value),'Pilot metadata SHA-256 required')
+                        if 'rollout' in c:
+                            root,site,_,digest=rollout.settings(c)
+                            with ui.exclusive(root/'rollout.lock'):
+                                path=root/('rollout-'+a.value+'.json'); data=ui.read_json(path,131072);require(data['inventory']==digest,'Rollout inventory changed');rollout.mark(path,data,site,'failed');revoke(c,{'metadata_sha256':a.value})
+                        else: revoke(c,{'metadata_sha256':a.value})
+                        s['paused']=True;result=event(state,s,c,'pilot_revoked')
                     elif a.action=='ack-recovery':
                         j=active_journal(state);marker=Path(os.environ['WORKSPACE_DATA'])/'update-maintenance.json';require(s['pending'] and (not j or j['phase'] in ui.FINAL) and not marker.exists() and not marker.is_symlink(),'Finish reviewed recovery before acknowledgement');s['pending']=None;s['healthy']=None;s['paused']=True;result=event(state,s,c,'recovery_acknowledged')
                     else:
@@ -273,7 +323,7 @@ def main():
                         if a.action in ('skip','unskip'):
                             require(pkg.VERSION.fullmatch(a.value),'Invalid version');values=set(s['skipped']);values.add(a.value) if a.action=='skip' else values.discard(a.value);require(len(values)<=100,'Too many skipped versions');s['skipped']=sorted(values)
                         result=event(state,s,c,{'enable':'enabled','resume':'enabled','disable':'disabled','pause':'paused','skip':'skip_added','unskip':'skip_removed'}[a.action],a.value)
-                print(json.dumps(result,ensure_ascii=False));return 1 if result.get('status') in ('recovery_required','recovery_quiesce_failed','check_failed','pilot_failed') else 0
+                print(json.dumps(result,ensure_ascii=False));return 1 if result.get('status') in ('recovery_required','recovery_quiesce_failed','check_failed','pilot_failed','rollout_journal_failed','rollout_halted') else 0
             finally: os.ftruncate(fd,0);os.fsync(fd)
     except (OSError,ValueError,KeyError,TypeError,RuntimeError,ZoneInfoNotFoundError,subprocess.SubprocessError) as e:
         print('Automatic update command failed: '+str(e)[:300],file=sys.stderr);return 1

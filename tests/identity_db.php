@@ -28,7 +28,10 @@ try {
     deny(fn()=>selfRevokeSession($db,$u,hash('sha256',$c)),'cannot revoke foreign');
     unset($_SESSION['mfa_at']); deny(fn()=>selfRevokeSession($db,$u,hash('sha256',$b)),'fresh TOTP mandatory');
     $_SESSION['mfa_at']=time();
+    $project=createProject($db,$u,bin2hex(random_bytes(16)),['title'=>'Delegation revocation','kind'=>'internal']);
+    $delegation=bin2hex(random_bytes(32));query($db,'INSERT INTO ai_delegations(token_hash,organization_id,user_id,project_id,session_hash,session_version,auth_kind,generation,policy_version,client_binding,challenge,expires_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[$delegation,1,1,$project,hash('sha256',$b),$u['session_version'],'local',1,1,'test','test',time()+600,'token']);
     ic(!selfRevokeSession($db,$u,hash('sha256',$b)),'revoke other browser');
+    ic(!query($db,'SELECT 1 FROM ai_delegations WHERE token_hash=?',[$delegation])->fetchColumn(),'revoked session delegation removed');
     ic(count(activeStaffSessions($db,$u))===1,'revoked session excluded');
     $original=$_SESSION; $_SESSION['staff_handle']=$b; ic(!staffSessionValid($db,$u),'revoked denied'); $_SESSION=$original;
     $_SESSION['staff_handle']=$c; ic(!staffSessionValid($db,$u),'foreign handle denied'); $_SESSION=$original;
@@ -57,6 +60,16 @@ try {
     query($db,'INSERT INTO oidc_sessions(handle,issuer,subject,sid,user_id,created_at,expires_at) VALUES(?,?,?,?,?,?,?)',[$hash,ID_ISSUER,'owner-id','sid',1,time(),time()+3600]);
     atomic($db,fn()=>staffSessionCreate($db,$u,'oidc',$raw));
     ic(count(activeStaffSessions($db,$u))===2,'OIDC session visible');
+    $localSession=$_SESSION; $_SESSION=['uid'=>1,'v'=>(int)$u['session_version'],'staff_handle'=>$raw,'auth_kind'=>'oidc','mfa_at'=>time(),'org'=>1]; $oidcOwner=$u+['auth_kind'=>'oidc'];
+    $preview=prepareOrganizationPolicy($db,$oidcOwner,'required');ic($preview['blockedMembers']===2&&$preview['boundOwners']===1,'policy preview impact');
+    deny(fn()=>applyOrganizationPolicyPreview($db,$oidcOwner,'required',str_repeat('0',64)),'preview token required');
+    $preview=prepareOrganizationPolicy($db,$oidcOwner,'required');query($db,"UPDATE organization_members SET role='viewer' WHERE organization_id=1 AND user_id=2");
+    deny(fn()=>applyOrganizationPolicyPreview($db,$oidcOwner,'required',$preview['token']),'changed membership invalidates preview');query($db,"UPDATE organization_members SET role='developer' WHERE organization_id=1 AND user_id=2");
+    $preview=prepareOrganizationPolicy($db,$oidcOwner,'required');applyOrganizationPolicyPreview($db,$oidcOwner,'required',$preview['token']);ic(!organizationAuthAllowed($db,1,'local',1),'preview applies strict policy');
+    deny(fn()=>applyOrganizationPolicyPreview($db,$oidcOwner,'required',$preview['token']),'preview one use');
+    $preview=prepareOrganizationPolicy($db,$oidcOwner,'inherit');applyOrganizationPolicyPreview($db,$oidcOwner,'inherit',$preview['token']);ic(organizationAuthAllowed($db,1,'local',1),'policy restored');
+    $_SESSION=$localSession;
+
     selfUnlink($db,$u,'test-password-only');
     ic(!query($db,'SELECT 1 FROM oidc_identities WHERE user_id=1')->fetchColumn(),'unlink deletes binding');
     ic(query($db,'SELECT revoked_at FROM oidc_sessions WHERE handle=?',[$hash])->fetchColumn()!==null,'unlink revokes OIDC');

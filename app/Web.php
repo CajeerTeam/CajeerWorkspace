@@ -507,8 +507,10 @@ function handlePost(PDO $db, ?array $user): never {
             $_SESSION['guest_token_project']=$projectId(); go('project',['id'=>$projectId()]);
         case 'guest.revoke':
             revokeGuest($db,$user,$projectId(),numberId($_POST['guest_id']??0)); go('project',['id'=>$projectId()]);
+        case 'org.auth-preview':
+            prepareOrganizationPolicy($db,$user,choice($_POST['mode']??'',ORG_AUTH_POLICIES)); go('team');
         case 'org.auth-policy':
-            setOrganizationAuthPolicy($db,$user,choice($_POST['mode']??'',ORG_AUTH_POLICIES)); $_SESSION['notice']='Политика входа сохранена.'; go('team');
+            applyOrganizationPolicyPreview($db,$user,choice($_POST['mode']??'',ORG_AUTH_POLICIES),word($_POST['preview_token']??'',64,'Предпросмотр')); $_SESSION['notice']='Политика входа сохранена.'; go('team');
         case 'org.create':
             $_SESSION['org']=createOrganization($db,$user,word($_POST['name']??'',120,'Организация')); unset($_SESSION['oss_token'],$_SESSION['invite_token'],$_SESSION['guest_token'],$_SESSION['guest_token_project'],$_SESSION['client_token'],$_SESSION['client_token_order'],$_SESSION['retention_link']); $_SESSION['csrf']=bin2hex(random_bytes(32)); go('team');
         case 'org.rename':
@@ -930,6 +932,11 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             $data['teams']=query($db,'SELECT * FROM teams WHERE organization_id=? ORDER BY name',[$user['organization_id']])->fetchAll();
             $data['teamMembers']=query($db,'SELECT team_id,user_id FROM team_members WHERE organization_id=?',[$user['organization_id']])->fetchAll();
             if ($user['role']==='owner') {
+                $data['policyPreview']=null; $saved=$_SESSION['org_policy_preview']??null;
+                if(is_array($saved)&&$saved['org']===(int)$user['organization_id']&&$saved['uid']===(int)$user['id']&&$saved['expires']>=time()&&mfaFresh()&&($user['auth_kind']??null)==='oidc'){
+                    $preview=organizationPolicyPreview($db,$user,$saved['mode']);
+                    if(hash_equals($saved['digest'],$preview['digest']))$data['policyPreview']=$preview+['token'=>$saved['token']];
+                }
                 $data['invitations']=query($db,'SELECT id,email,role,expires_at,accepted_at,revoked_at FROM invitations WHERE organization_id=? ORDER BY id DESC LIMIT 100',[$user['organization_id']])->fetchAll();
                 $data['inviteToken']=$_SESSION['invite_token']??null; unset($_SESSION['oss_token'],$_SESSION['invite_token'],$_SESSION['guest_token'],$_SESSION['guest_token_project'],$_SESSION['client_token'],$_SESSION['client_token_order'],$_SESSION['retention_link']);
             }

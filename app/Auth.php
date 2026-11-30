@@ -238,6 +238,7 @@ function applyBackchannelLogout(PDO $db,array $claims): void {
         foreach (query($db,"SELECT handle FROM oidc_sessions WHERE $where AND expires_at>?",[...$args,time()])->fetchAll() as $r) observeAuthEndSafely($db,$r['handle'],'backchannel');
         query($db,"UPDATE oidc_sessions SET revoked_at=? WHERE $where",[time(),...$args]);
         query($db,"UPDATE staff_sessions SET revoked_at=? WHERE kind='oidc' AND revoked_at IS NULL AND handle IN (SELECT handle FROM oidc_sessions WHERE revoked_at IS NOT NULL)",[time()]);
+        query($db,"DELETE FROM ai_delegations WHERE auth_kind='oidc' AND session_hash IN (SELECT handle FROM oidc_sessions WHERE revoked_at IS NOT NULL)");
     });
 }
 function guestPage(PDO $db,string $page): void {

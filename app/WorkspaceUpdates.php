@@ -183,6 +183,7 @@ function updateFleetRow(array $r,int $now): string {
     $at=strtotime(is_string($r['observed_at']??null)?$r['observed_at']:'');
     if($at===false||$at>$now+60||$at<$now-1800)return 'stale';
     if($r['pending'])return 'recovery_required';
+    if(in_array($r['status']??null,['rollout_halted','waiting_for_pilot_group','rollout_busy','rollout_unavailable','rollout_journal_failed'],true))return $r['status'];
     if(!$r['enabled']||$r['paused'])return 'paused';
     if($r['target_version']===null)return 'unknown';
     $checked=strtotime($r['checked_at']??'');if($checked===false||$checked>$now+60||$checked<$now-86400)return 'stale';

@@ -11,6 +11,7 @@ function identityEvent(PDO $db,int $uid,string $actor,string $action,string $rea
 function revokeStaffCredentials(PDO $db,int $uid): void {
     query($db,'UPDATE users SET session_version=session_version+1 WHERE id=?',[$uid]);
     foreach (['staff_sessions','oidc_sessions'] as $table) query($db,"UPDATE $table SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",[time(),$uid]);
+    query($db,'DELETE FROM ai_delegations WHERE user_id=?',[$uid]);
 }
 function staffSessionCreate(PDO $db,array $u,string $kind,string $handle): void {
     $now=time();
@@ -32,6 +33,7 @@ function staffSessionValid(PDO $db,array $u,bool $touch=false): bool {
 }
 function staffSessionEnd(PDO $db,string $handle,int $uid): void {
     foreach (['staff_sessions','oidc_sessions'] as $table) query($db,"UPDATE $table SET revoked_at=? WHERE handle=? AND user_id=? AND revoked_at IS NULL",[time(),$handle,$uid]);
+    query($db,'DELETE FROM ai_delegations WHERE user_id=? AND session_hash=?',[$uid,$handle]);
 }
 function invalidateStaffLogin(PDO $db): void {
     try { if (staffHandle()!==null && !empty($_SESSION['uid'])) staffSessionEnd($db,staffHandle(),(int)$_SESSION['uid']); } finally { killLogin(); }
@@ -91,7 +93,9 @@ function selfRevokeSession(PDO $db,array $u,string $handle): bool {
     return atomic($db,function() use($db,$u,$handle) {
         requireIdentitySession($db,$u); $uid=(int)$u['id'];
         $target=entity($db,'SELECT handle,revoked_at FROM staff_sessions WHERE handle=? AND user_id=?',[$handle,$uid]);
-        if ($target['revoked_at']===null) { staffSessionEnd($db,$handle,$uid); identityEvent($db,$uid,'self','session.revoke'); }
+        staffSessionEnd($db,$handle,$uid);
+        if ($target['revoked_at']===null) identityEvent($db,$uid,'self','session.revoke');
+        if (query($db,'SELECT 1 FROM staff_sessions WHERE handle=? AND user_id=? AND revoked_at IS NULL',[$handle,$uid])->fetchColumn() || query($db,'SELECT 1 FROM oidc_sessions WHERE handle=? AND user_id=? AND revoked_at IS NULL',[$handle,$uid])->fetchColumn() || query($db,'SELECT 1 FROM ai_delegations WHERE session_hash=? AND user_id=?',[$handle,$uid])->fetchColumn()) throw new Problem('Отзыв сессии не подтверждён.',409);
         return $handle===staffHandle();
     });
 }

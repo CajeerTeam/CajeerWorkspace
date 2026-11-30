@@ -45,6 +45,7 @@ CajeerWorkspace PHP $version
   php bin/workspace updates:auto skip|unskip VERSION
   php bin/workspace updates:auto approve /absolute/pilot-private.pem
   php bin/workspace updates:auto revoke METADATA_SHA256
+  php bin/workspace updates:auto rollout-status METADATA_SHA256
   php bin/workspace updates:fleet snapshot SITE_ID
   php bin/workspace updates:fleet collect /absolute/inventory.json
   php bin/workspace updates:check

@@ -15,8 +15,8 @@ from contextlib import contextmanager
 import recovery
 import release
 
-OLD, NEW = '2.4.0', '2.4.1'
-OLD_SCHEMA, SCHEMA = 62, 63
+OLD, NEW = '2.4.1', '2.5.0'
+OLD_SCHEMA, SCHEMA = 63, 63
 FREEZE = json.loads((release.ROOT / 'database/schema-freeze.json').read_text())
 
 
@@ -312,7 +312,7 @@ def migrated_62_to_63_matches(before, after):
 
 
 def migrated_matches(before, after):
-    return migrated_62_to_63_matches(before, after)
+    return before.get('schema')==SCHEMA and after.get('schema')==SCHEMA and recovery.canonical(before)==recovery.canonical(after)
 
 
 def migrated_54_to_55_matches(before, after):
@@ -417,7 +417,7 @@ def switch(root, target, backup, backup_sha, data, objects):
         if target==OLD:
             # Rollback requires the exact pre-upgrade schema and state.
             try: restored=old_snapshot(old_folder,backend,data,objects,env)
-            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of the pre-upgrade snapshot of schema 61 using {OLD} recovery tools') from exc
+            except ValueError as exc: raise ValueError(f'Rollback requires reviewed restoration of the pre-upgrade snapshot of schema {OLD_SCHEMA} using {OLD} recovery tools') from exc
             require(recovery.canonical(restored)==recovery.canonical(before),'Restored state differs from pre-upgrade backup')
             smoke(old_folder,OLD,env)
             require(recovery.canonical(old_snapshot(old_folder,backend,data,objects,env))==recovery.canonical(before),'Restored state changed')
