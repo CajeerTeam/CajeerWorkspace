@@ -107,3 +107,5 @@ python3 tests/release.py
 [Задачи и предложения](https://github.com/CajeerTeam/CajeerWorkspace/issues) · [Поддержка](SUPPORT.md) · [Безопасность](SECURITY.md) · [Участие в разработке](CONTRIBUTING.md)
 
 Уязвимости сообщайте приватно по процедуре SECURITY.md. Проект распространяется по [Apache License 2.0](LICENSE).
+
+<sub>© 2026 SkiF4er · Cajeer Team · сведения о правообладателях и участниках: [NOTICE](NOTICE).</sub>
