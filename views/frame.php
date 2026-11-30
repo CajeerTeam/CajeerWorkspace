@@ -3,7 +3,7 @@ $notice = $_SESSION['notice'] ?? null;
 unset($_SESSION['notice']);
 $nav=workspaceNavigation($user,($_SESSION['auth_kind']??null)==='emergency'&&!($_SESSION['emergency_verified']??false));
 $frameGroups=workspaceNavGroups($nav);
-$current = match ($view) {'access_lifecycle'=>'team','project','project_management','task','workload','oss','oss_maintenance','github','releases','infrastructure','deployments'=>'projects','document'=>'documents','lead','delivery','service_ops','release_trace'=>'projects',default=>$view};
+$current = match ($view) {'access_lifecycle'=>'team','project','project_management','task','workload','oss','oss_maintenance','oss_triage','github','releases','infrastructure','deployments'=>'projects','document'=>'documents','lead','delivery','service_ops','release_trace'=>'projects',default=>$view};
 ?><!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">
 <title><?= h($title) ?> · CajeerWorkspace</title><link rel="stylesheet" href="./style.css"></head>

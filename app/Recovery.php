@@ -70,6 +70,7 @@ function recoveryScopeCheck(PDO $db): void {
         'SELECT 1 FROM business_order_acts l JOIN client_deliveries d ON d.id=l.delivery_id JOIN client_stages s ON s.id=d.stage_id JOIN preparations p ON p.id=l.preparation_id WHERE s.order_id<>l.order_id OR d.project_id<>l.project_id OR d.status<>\'accepted\' OR p.kind<>\'acceptance\' OR NOT EXISTS(SELECT 1 FROM preparation_events e WHERE e.project_id=l.project_id AND e.revision_id=l.preparation_revision_id AND e.decision=\'approve\')',
         'SELECT 1 FROM market_opportunity_conversions c JOIN market_opportunity_agreements a ON a.opportunity_id=c.opportunity_id JOIN client_orders o ON o.id=c.order_id WHERE c.organization_id<>a.organization_id OR c.organization_id<>o.organization_id OR a.project_id<>o.project_id OR a.contact_id<>o.contact_id'
     ] as $sql)if($db->query($sql.' LIMIT 1')->fetchColumn())throw new Problem('Нарушена изоляция организаций или проектов.',503);
+    foreach(transferRows($db,'oss_release_evidence',TRANSFER_TABLES['oss_release_evidence']) as $row)ossEvidenceData($row);
 }
 
 // Operator explicitly accepts the restored state and reconciliation of remote

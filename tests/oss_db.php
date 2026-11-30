@@ -78,6 +78,17 @@ try {
     oc(count(ossContributorPage($db,$c,$con,1)['line_status'])===2,'author sees both lines');
     oc(ossContributorPage($db,$c2,null,1)['line_notifications']===[],'other author isolated');
     oc(!str_contains(json_encode(ossContributorPage($db,$c,$con,1)),'PRIVATE_REASON'),'internal reason not disclosed');
+    // Policies require two independent, current project maintainers.
+    $policy=['line_id'=>$l1,'version'=>0,'duty_id'=>1,'backup_id'=>2,'compatibility'=>'PHP 8.4 = ci-84','documentation_path'=>'README.md'];
+    deny(fn()=>ossPolicySave($db,$owner,$p,okKey(),$policy),403,'developer cannot be maintainer');
+    changeProjectRole($db,$owner,$p,2,'manager');
+    $key=okKey();ossPolicySave($db,$owner,$p,$key,$policy);ossPolicySave($db,$owner,$p,$key,$policy);
+    oc((int)ossPolicy($db,$p,$l1)['version']===1,'policy idempotent');
+    deny(fn()=>ossPolicySave($db,$owner,$p,okKey(),$policy),409,'stale policy');
+    ossPolicySave($db,$owner,$p,okKey(),array_replace($policy,['line_id'=>$l2]));
+    $queue=ossTriagePage($db,$owner,null,1,'open');oc(count($queue['rows'])===2,'unified queue across lines');
+    changeProjectRole($db,$owner,$p,2,'developer');oc(!ossDutyEligible($db,$owner,$p,2),'revoked maintainer');
+    changeProjectRole($db,$owner,$p,2,'manager');
     query($db,'INSERT INTO github_repositories(project_id,repository_id,installation_id,full_name) VALUES(?,?,?,?)',[$p,40,30,'example/repo']);
     $rsa=openssl_pkey_new(['private_key_type'=>OPENSSL_KEYTYPE_RSA,'private_key_bits'=>2048]);openssl_pkey_export($rsa,$pem);
     $sha=str_repeat('a',40);$branch='main';$tag='v2.0.0';$pr=7;
@@ -86,10 +97,12 @@ try {
         if($path==='/app/installations/30/access_tokens')return ['token'=>'ghs_fixture_ephemeral_token','expires_at'=>gmdate('c',time()+3600),'permissions'=>$body['permissions'],'repositories'=>[['id'=>40]]];
         if($path==='/installation/repositories?per_page=100')return ['total_count'=>1,'repositories'=>[['id'=>40,'full_name'=>'example/repo']]];
         $suffix=substr($path,strlen('/repos/example/repo'));
-        return match($suffix){''=>['id'=>40,'private'=>false,'visibility'=>'public','full_name'=>'example/repo'],'/git/ref/tags/'.$tag=>['ref'=>'refs/tags/'.$tag,'object'=>['sha'=>$sha,'type'=>'commit']],'/git/ref/heads/'.rawurlencode($branch)=>['ref'=>'refs/heads/'.$branch,'object'=>['sha'=>$sha,'type'=>'commit']],'/releases/tags/'.$tag=>['id'=>$pr,'tag_name'=>$tag,'draft'=>false,'published_at'=>gmdate('c')],'/pulls/'.$pr=>['number'=>$pr,'merged'=>true,'state'=>'closed','base'=>['repo'=>['id'=>40],'ref'=>$branch],'merge_commit_sha'=>$sha],default=>throw new \RuntimeException('Unexpected remote: '.$suffix)};
+        return match($suffix){''=>['id'=>40,'private'=>false,'visibility'=>'public','full_name'=>'example/repo'],'/git/ref/tags/'.$tag=>['ref'=>'refs/tags/'.$tag,'object'=>['sha'=>$sha,'type'=>'commit']],'/git/ref/heads/'.rawurlencode($branch)=>['ref'=>'refs/heads/'.$branch,'object'=>['sha'=>$sha,'type'=>'commit']],'/releases/tags/'.$tag=>['id'=>$pr,'tag_name'=>$tag,'draft'=>false,'published_at'=>'2026-01-01T00:00:00Z','body'=>'Public changelog'], '/commits/'.$sha.'/check-runs?filter=latest&per_page=100&page=1'=>['total_count'=>1,'check_runs'=>[['id'=>1,'head_sha'=>$sha,'name'=>'ci-84','status'=>'completed','conclusion'=>'success','app'=>['id'=>20]]]], '/commits/'.$sha.'/status?per_page=1'=>['sha'=>$sha,'total_count'=>0], '/contents/README.md?ref='.$sha=>['type'=>'file','path'=>'README.md','encoding'=>'base64','content'=>base64_encode('Docs'),'size'=>4,'sha'=>sha1("blob 4\0Docs")], '/releases/'.$pr.'/assets?per_page=100&page=1'=>[['id'=>100,'name'=>'release.zip','state'=>'uploaded','size'=>10,'digest'=>'sha256:'.str_repeat('b',64)]],'/releases/assets/100'=>['id'=>100,'name'=>'release.zip','state'=>'uploaded','size'=>10,'digest'=>'sha256:'.str_repeat('b',64)],'/pulls/'.$pr=>['id'=>200,'number'=>$pr,'merged'=>true,'state'=>'closed','base'=>['repo'=>['id'=>40],'ref'=>$branch],'merge_commit_sha'=>$sha],'/pulls/7'=>['id'=>200,'number'=>7,'base'=>['repo'=>['id'=>40]]],default=>throw new \RuntimeException('Unexpected remote: '.$suffix)};
     });
     $publication=['line_id'=>$l1,'version'=>1,'tag'=>$tag,'commit_sha'=>$sha,'title'=>'Public Main','notes'=>'Public changelog','fixes'=>[$con.':1']];$k=okKey();ossLinePublish($db,$owner,$p,$k,$publication,$app);ossLinePublish($db,$owner,$p,$k,$publication,$app);
     $branch='release/1.x';$tag='v1.1.0';$pr=9;ossLinePublish($db,$owner,$p,okKey(),array_replace($publication,['line_id'=>$l2,'tag'=>$tag]),$app);
+    oc((int)query($db,'SELECT COUNT(*) FROM oss_release_evidence')->fetchColumn()===2,'release proof persisted once');
+    $proof=ossLinePage($db,$owner,$p,$l1,null,1,'','v2.0.0')['releases'];oc(count($proof)===1&&$proof[0]['proof']['documentation']['path']==='README.md','trace by tag');
     $published=ossPublicData($db,'public-oss')['line_releases'];oc(count($published)===2&&count($published[0]['items'])===1&&count($published[1]['items'])===1,'same contribution in two releases');
     oc(!str_contains(json_encode($published),'PRIVATE_'),'public changelog projection');
     $inbox=ossContributorPage($db,$c,$con,1);oc(count($inbox['comments'])===6&&count($inbox['line_notifications'])===2,'one notification per transition and release; no replay duplicate');
@@ -101,12 +114,12 @@ try {
     $cmd('oss.settings',array_replace($settings,['version'=>2,'published'=>'0'])); deny(fn()=>ossPublicData($db,'public-oss'),404,'disable public'); deny(fn()=>ossContributor($db,$cid,$new['grant']),404,'disable contributor');
     $cmd('oss.settings',array_replace($settings,['version'=>3,'published'=>'1'])); oc(ossPublicData($db,'public-oss')['releases']===$data['releases'],'release unchanged');
     $org=createOrganization($db,$owner,'Other org'); $otherOwner=organizationUser($db,['id'=>1],$org);
-    deny(fn()=>ossAdminPage($db,$otherOwner,$p,null,1,''),404,'cross tenant admin denied');
+    deny(fn()=>ossAdminPage($db,$otherOwner,$p,null,1,''),404,'cross tenant admin denied');oc(ossTriagePage($db,$otherOwner,null,1,'all')['rows']===[],'cross tenant queue excluded');
     $page=ossAdminPage($db,$owner,$p,$con,1,''); oc(count($page['queue'])===1 && $page['selected']['state']==='accepted','maintainer queue');
     oc(sensitiveAction('oss.release')&&sensitiveAction('oss.invite'),'MFA policy');
     if (in_array('--postgres',$argv,true)) {
         $report=migrateToPostgres($dir.'/source.sqlite'); oc($report['tables']['oss_release_items']['rows']===1 && $report['tables']['oss_contributors']['rows']===2,'PostgreSQL transfer');
-        $pg=postgresConnect(); oc(count(ossPublicData($pg,'public-oss')['line_releases'])===2,'PostgreSQL maintenance transfer'); oc(ossPublicData($pg,'public-oss')['releases'][0]['items'][0]['public_note']==='Public contribution','PostgreSQL public snapshot');
+        $pg=postgresConnect(); oc((int)query($pg,'SELECT COUNT(*) FROM oss_release_evidence')->fetchColumn()===2,'PostgreSQL release evidence transfer'); oc(count(ossPublicData($pg,'public-oss')['line_releases'])===2,'PostgreSQL maintenance transfer'); oc(ossPublicData($pg,'public-oss')['releases'][0]['items'][0]['public_note']==='Public contribution','PostgreSQL public snapshot');
         deny(fn()=>ossContributor($pg,$cid,$grant),404,'PostgreSQL old grant');
         $fresh=ossRedeem($pg,ossIssue($pg,$owner,$p,'Postgres contributor',1,okKey())); oc((int)$fresh['id']>2,'PostgreSQL sequence'); $pg=null;
     }

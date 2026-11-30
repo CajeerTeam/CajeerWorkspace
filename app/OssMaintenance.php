@@ -85,7 +85,7 @@ function ossLineSnapshot(PDO $db,int $pid,int $lid,int $version,array $ids,strin
     $repo=entity($db,'SELECT * FROM github_repositories WHERE project_id=? AND active=1',[$pid]);
     if(strtolower($repo['full_name'])!==$cfg['upstream'])throw new Problem('GitHub App не связан с настроенным upstream.',409);
     $fixes=[];foreach($ids as $id=>$v){$f=entity($db,"SELECT f.*,c.public_note AS contribution_note,c.upstream_url,c.version AS contribution_version FROM oss_line_fixes f JOIN oss_contributions c ON c.project_id=f.project_id AND c.id=f.contribution_id JOIN tasks t ON t.project_id=c.project_id AND t.id=c.task_id WHERE f.project_id=? AND f.line_id=? AND f.contribution_id=? AND f.state='ready' AND c.state='accepted' AND t.state='done'",[$pid,$lid,$id]);if((int)$f['version']!==$v)throw new Problem('Исправление изменилось.',409);$fixes[]=$f;}
-    return ['config'=>$cfg,'line'=>$line,'repo'=>$repo,'fixes'=>$fixes];
+    return ['config'=>$cfg,'line'=>$line,'repo'=>$repo,'fixes'=>$fixes,'policy'=>ossPolicy($db,$pid,$lid)];
 }
 function ossLinePublish(PDO $db,array $user,int $pid,string $key,array $f,?GitHubApp $app=null): int {
     $u=ossLineMaintainer($db,$user,$pid);ossLineConfirm($db,$u);
@@ -93,29 +93,41 @@ function ossLinePublish(PDO $db,array $user,int $pid,string $key,array $f,?GitHu
     $data=[$pid,$lid,$version,$tag,$sha,$title,$notes,$ids];
     if(query($db,'SELECT 1 FROM action_log WHERE actor_id=? AND request_key=?',[$u['id'],$key])->fetchColumn())return action($db,$u,$key,'oss.line.publish',$data,static fn()=>throw new Problem('Повтор запроса.',409));
     if(!preg_match('/\A[a-f0-9]{32}\z/',$key))throw new Problem('Обновите форму.');
-    $s=ossLineSnapshot($db,$pid,$lid,$version,$ids,$tag);$repo=$s['repo'];$app??=GitHubApp::configured();
+    $s=ossLineSnapshot($db,$pid,$lid,$version,$ids,$tag);$policy=$s['policy'];
+    if(!$policy||!ossDutyEligible($db,$u,$pid,(int)$policy['duty_id'])||!ossDutyEligible($db,$u,$pid,(int)$policy['backup_id']))throw new Problem('Настройте действующих сопровождающих и матрицу совместимости линии.',409);
+    $repo=$s['repo'];$app??=GitHubApp::configured();
     authThrottle($db,'oss.line.publish:'.$u['id'],12);$deadline=microtime(true)+90;
     try{$access=$app->access((int)$repo['installation_id'],(int)$repo['repository_id'],true);if(strtolower($access['name'])!==$s['config']['upstream'])throw new Problem('Upstream изменился.',409);
-        $e=ossLineRemote(function($path)use($app,$access,$deadline){if(microtime(true)>$deadline)throw new Problem('Истекло время проверки GitHub.',503);return $app->releaseRead($access,$path);},$repo,$s['line'],$tag,$sha,$s['fixes']);
+        $read=function($path)use($app,$access,$deadline){if(microtime(true)>$deadline||time()>=$access['expires']-30)throw new Problem('Истекло время проверки GitHub.',503);return $app->releaseRead($access,$path);};
+        $e=ossLineRemote($read,$repo,$s['line'],$tag,$sha,$s['fixes']);
+        $sources=ossSourceEvidence($read,$repo,$s['fixes']);
+        $e['proof']=ossReleaseEvidence($read,$policy,$tag,$sha,$notes,$e['github_release_id']);
+        $e['proof']['sources']=$sources;
+        $remote=$read('');if(ghId($remote['id']??null)!==(int)$repo['repository_id']||($remote['private']??null)!==false||($remote['visibility']??null)!=='public'||strtolower(ghName($remote['full_name']??null))!==$s['config']['upstream'])throw new Problem('Публичность upstream изменилась.',409);
         if(microtime(true)>$deadline)throw new Problem('Истекло время проверки GitHub.',503);
     }catch(GitHubFailure $err){throw new Problem('GitHub не подтвердил публикацию (HTTP '.$err->http.'). Повторите проверку позже.',503);}
     return action($db,$u,$key,'oss.line.publish',$data,function()use($db,$u,$pid,$lid,$version,$ids,$tag,$sha,$title,$notes,$s,$e){
-        ossLineMaintainer($db,$u,$pid);ossLineConfirm($db,$u);if(ossLineSnapshot($db,$pid,$lid,$version,$ids,$tag)!==$s)throw new Problem('Данные или полномочия изменились во время проверки.',409);
+        ossLineMaintainer($db,$u,$pid);ossLineConfirm($db,$u);if(!ossDutyEligible($db,$u,$pid,(int)$s['policy']['duty_id'])||!ossDutyEligible($db,$u,$pid,(int)$s['policy']['backup_id']))throw new Problem('Полномочия сопровождающего изменились.',409);if(ossLineSnapshot($db,$pid,$lid,$version,$ids,$tag)!==$s)throw new Problem('Данные или полномочия изменились во время проверки.',409);
         $rid=insertId($db,'INSERT INTO oss_line_releases(project_id,line_id,tag,commit_sha,github_release_id,title,notes,published_at,published_by) VALUES(?,?,?,?,?,?,?,?,?)',[$pid,$lid,$tag,$sha,$e['github_release_id'],$title,$notes,time(),$u['id']]);
+        $proof=json_encode($e['proof'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        query($db,'INSERT INTO oss_release_evidence(project_id,line_id,release_id,evidence,evidence_hash,verified_at) VALUES(?,?,?,?,?,?)',[$pid,$lid,$rid,$proof,hash('sha256',$proof),time()]);
         foreach($s['fixes'] as $fix){$id=(int)$fix['contribution_id'];query($db,"UPDATE oss_line_fixes SET state='released',release_id=?,merge_sha=?,public_note=?,version=version+1,updated_at=? WHERE project_id=? AND line_id=? AND contribution_id=?",[$rid,$e['merges'][$id],$fix['contribution_note'],time(),$pid,$lid,$id]);
             ossLineNotify($db,$pid,$id,'Ваш вклад включён в выпуск '.$tag.' ('.$s['line']['label'].'). https://github.com/'.$s['config']['upstream'].'/releases/tag/'.$tag);}
         auditEvent($db,$u,$pid,'oss.line.release',$rid,$tag);return $pid;
     });
 }
-function ossLinePage(PDO $db,array $u,int $pid,?int $lid,?int $cid,int $page,string $state): array {
-    ossLineMaintainer($db,$u,$pid);$cfg=ossConfig($db,$pid);$offset=ossPageOffset($page);$lines=query($db,'SELECT * FROM oss_lines WHERE project_id=? ORDER BY id',[$pid])->fetchAll();
+function ossLinePage(PDO $db,array $u,int $pid,?int $lid,?int $cid,int $page,string $state,string $releaseTag=''): array {
+    $u=ossLineMaintainer($db,$u,$pid);$cfg=ossConfig($db,$pid);$offset=ossPageOffset($page);$lines=query($db,'SELECT * FROM oss_lines WHERE project_id=? ORDER BY id',[$pid])->fetchAll();
     $line=$lid===null?null:ossLine($db,$pid,$lid);$selected=$cid===null?null:ossContribution($db,$pid,$cid);$queue=[];$ready=[];$releases=[];$fix=null;$more=false;
     if($line){$params=[$line['id'],$pid];$where='c.project_id=?';if($state!==''){choice($state,OSS_LINE_STATES+['unassigned'=>'']);$where.=$state==='unassigned'?' AND f.state IS NULL':' AND f.state=?';if($state!=='unassigned')$params[]=$state;}
         $queue=query($db,"SELECT c.id,c.title,c.state contribution_state,f.state,f.pr_number,f.version,f.reason FROM oss_contributions c LEFT JOIN oss_line_fixes f ON f.project_id=c.project_id AND f.contribution_id=c.id AND f.line_id=? WHERE $where ORDER BY c.id DESC LIMIT 51 OFFSET ".$offset,$params)->fetchAll();$more=count($queue)>50;$queue=array_slice($queue,0,50);
         if($selected)$fix=query($db,'SELECT * FROM oss_line_fixes WHERE project_id=? AND line_id=? AND contribution_id=?',[$pid,$lid,$cid])->fetch()?:null;
         $ready=query($db,"SELECT f.contribution_id,f.version,f.pr_number,c.public_note FROM oss_line_fixes f JOIN oss_contributions c ON c.project_id=f.project_id AND c.id=f.contribution_id JOIN tasks t ON t.project_id=c.project_id AND t.id=c.task_id WHERE f.project_id=? AND f.line_id=? AND f.state='ready' AND c.state='accepted' AND t.state='done' ORDER BY f.contribution_id LIMIT 50",[$pid,$lid])->fetchAll();
-        $releases=query($db,'SELECT tag,title,commit_sha,published_at FROM oss_line_releases WHERE project_id=? AND line_id=? ORDER BY id DESC LIMIT 50',[$pid,$lid])->fetchAll();}
-    return compact('pid','cfg','lines','line','selected','fix','queue','ready','releases','page','state','more');
+        $releases=query($db,'SELECT r.*,e.evidence,e.evidence_hash,e.verified_at FROM oss_line_releases r LEFT JOIN oss_release_evidence e ON e.project_id=r.project_id AND e.line_id=r.line_id AND e.release_id=r.id WHERE r.project_id=? AND r.line_id=?'.($releaseTag!==''?' AND r.tag=?':'').' ORDER BY r.id DESC LIMIT 50', $releaseTag!==''?[$pid,$lid,ossTag($releaseTag)]:[$pid,$lid])->fetchAll();
+        foreach($releases as &$r){$r['proof']=ossEvidenceData($r['evidence']!==null?$r:null);$r['items']=query($db,'SELECT f.pr_number,c.upstream_url,c.task_id FROM oss_line_fixes f JOIN oss_contributions c ON c.project_id=f.project_id AND c.id=f.contribution_id WHERE f.project_id=? AND f.line_id=? AND f.release_id=? ORDER BY c.id',[$pid,$lid,$r['id']])->fetchAll();}unset($r);}
+    $policy=$line?ossPolicy($db,$pid,(int)$line['id']):null;$maintainers=[];
+    if($line){foreach(query($db,'SELECT u.id,u.name FROM users u JOIN organization_members m ON m.user_id=u.id WHERE m.organization_id=? ORDER BY u.name,u.id',[$u['organization_id']])->fetchAll() as $person){if(ossDutyEligible($db,$u,$pid,(int)$person['id']))$maintainers[$person['id']]=$person['name'];}}
+    return compact('pid','cfg','lines','line','selected','fix','queue','ready','releases','page','state','more','policy','maintainers','releaseTag');
 }
 function ossLinePublic(PDO $db,int $pid,int $offset): array {
     $rows=query($db,'SELECT r.id,r.tag,r.title,r.notes,r.commit_sha,r.published_at,l.label AS line,l.branch FROM oss_line_releases r JOIN oss_lines l ON l.project_id=r.project_id AND l.id=r.line_id WHERE r.project_id=? ORDER BY r.id DESC LIMIT 51 OFFSET '.$offset,[$pid])->fetchAll();

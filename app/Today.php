@@ -104,7 +104,7 @@ function todayPage(PDO $db,array $user,mixed $requested,bool $fresh,?string $dat
 function workspaceNavigation(?array $user,bool $emergency=false): array {
 $nav = ['overview'=>'Сегодня','projects'=>'Проекты'];
 if ($user && !empty($user['organization_id'])) {
-    $nav['market']='Заказы с форумов'; if(in_array($user['role'],['owner','manager','developer'],true))$nav['opportunities']='Возможности и брифы'; $nav['search']='Поиск'; if(aiEnabled())$nav['assistant']='AI-ассистент'; $nav['notifications']='Напоминания'; if($user['role']==='owner') {$nav['digest']='Сводка владельцу';$nav['portfolio']='Портфель';$nav['business_finance']='Экономика юрлиц';$nav['company']='Сценарии портфеля';$nav['closeout']='Пакет закрытия';$nav['accountant_grants']='Внешние проверки';$nav['capacity']='Ёмкость команд';$nav['reliability']='Надёжность интеграций';}
+    $nav['market']='Заказы с форумов'; if(in_array($user['role'],['owner','manager'],true))$nav['oss_triage']='Общая очередь OSS'; if(in_array($user['role'],['owner','manager','developer'],true))$nav['opportunities']='Возможности и брифы'; $nav['search']='Поиск'; if(aiEnabled())$nav['assistant']='AI-ассистент'; $nav['notifications']='Напоминания'; if($user['role']==='owner') {$nav['digest']='Сводка владельцу';$nav['portfolio']='Портфель';$nav['business_finance']='Экономика юрлиц';$nav['company']='Сценарии портфеля';$nav['closeout']='Пакет закрытия';$nav['accountant_grants']='Внешние проверки';$nav['capacity']='Ёмкость команд';$nav['reliability']='Надёжность интеграций';}
     if ($user['role']==='owner') $nav['clients']='Клиенты и заказы';
     if (($user['nav_rights']['finance']??can($user,'finance'))) { $nav['finance']='Финансы'; $nav['payments']='Платежи'; $nav['invoices']='Счета'; $nav['economics']='Экономика'; $nav['approved_acts']='Принятые акты'; }
     if(($user['nav_rights']['finance']??can($user,'finance'))||($user['nav_rights']['legal']??can($user,'legal')))$nav['business_trace']='Связи заказов и документов';
@@ -124,7 +124,7 @@ if ($user && $emergency) $nav=['security'=>'Безопасность'];
 function workspaceNavGroups(array $nav): array {
     $definitions=[
         'Сегодня'=>['overview'], 'Проекты'=>['projects'], 'Поиск'=>['search'],
-        'Работа'=>['personal_workload','assistant','market','opportunities','notifications','digest','portfolio','company','capacity','clients','team','catalog'],
+        'Работа'=>['personal_workload','assistant','market','opportunities','notifications','digest','portfolio','company','capacity','clients','team','catalog','oss_triage'],
         'Бизнес'=>['business_finance','business_trace','finance','payments','invoices','economics','approved_acts','closeout','accountant_grants','accountant_review','accounting','books','bank','tax','documents','contracts','preparation','signing','retention'],
         'Управление'=>['connections','logs','bots','incidents','engine','book','forum','lite','editorial','reliability','audit','workspace_updates','invite','security'],
     ];
@@ -149,7 +149,7 @@ function workspaceProjectSections(array $user,array $project,string $role): arra
     if(roleAllows($role,'work')||roleAllows($role,'finance'))$add('Работа','workload','Спринты, загрузка и таймшиты');
     if(roleAllows($role,'work')&&roleAllows($role,'connections'))$add('Работа','lead','Рабочее место тимлида / Review');
     if(aiProjectLinkEnabled($id))$add('Работа','assistant','AI-ассистент проекта');
-    if($project['kind']==='oss'&&roleAllows($role,'manage')){$add('Работа','oss','Open-source: triage, публичные вехи и выпуски');$add('Работа','oss_maintenance','Сопровождение OSS');}
+    if($project['kind']==='oss'&&roleAllows($role,'manage')){$add('Работа','oss','Open-source: triage, публичные вехи и выпуски');$add('Работа','oss_maintenance','Сопровождение OSS');$add('Работа','oss_triage','Общая очередь OSS');}
     if($user['role']==='owner')$add('Финансы','closeout','Пакет приёмки и закрытия');
     if(roleAllows($role,'finance'))foreach(['finance','economics','approved_acts','payments','invoices'] as $page)$add('Финансы',$page,PAGE_TITLES[$page]);
     if(roleAllows($role,'legal'))foreach(['documents','contracts','preparation','signing'] as $page)$add('Документы',$page,PAGE_TITLES[$page]);
