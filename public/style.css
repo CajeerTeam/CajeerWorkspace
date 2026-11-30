@@ -135,7 +135,7 @@ code { font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: any
   .stat { padding: 11px 9px; }
   .stat span { font-size: 12px; }
   .stat strong { font-size: 27px; }
-  .formgrid { grid-template-columns: 1fr; }
+  .formgrid { grid-template-columns: minmax(0,1fr); }
   .panelhead, .empty, .inset, .splitrow, .versionrow { padding: 14px; }
   td:first-child, th:first-child { padding-left: 14px; }
   .filters label { flex: 1 1 130px; }
@@ -240,7 +240,12 @@ textarea {font:inherit;min-width:0;width:100%;padding:8px 10px;border:1px solid 
 /* Release candidate: focusable skip destination and contained long evidence values. */
 #content:focus-visible { outline: 3px solid #bc811d; outline-offset: -3px; }
 .main, .guestmain, .panel, .inset, .formgrid > *, fieldset { min-width: 0; }
+/* Keep identifiers and long user-provided words inside their panels at narrow widths.
+   Do not hide overflow: tables retain their own keyboard-accessible scroll region. */
+.main, .guestmain { overflow-wrap: anywhere; }
 .main code, .guestmain code, .main pre, .guestmain pre { overflow-wrap: anywhere; }
+.crumb { flex-wrap: wrap; }
+.formgrid > *, .inline > * { max-width: 100%; }
 .tablewrap[tabindex="0"]:focus-visible { outline: 3px solid #bc811d; outline-offset: -3px; }
 
 .work-profiles { max-width: 100%; }

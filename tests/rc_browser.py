@@ -107,6 +107,18 @@ def run(browser, root, ids, width, height, fixtures):
                 expect(page.locator('main')).to_contain_text('ожидание')
                 open_link(page,page.get_by_role('link',name='Очередь проекта',exact=True),'lead')
                 expect(page.locator('main')).to_contain_text('Implement')
+                # A complete commit identifier must stay readable inside the review card,
+                # not merely be clipped to the viewport to satisfy layout().
+                card=page.locator(f'#review-task-{ids["task"]}')
+                sha=card.locator('.review-head-sha')
+                expect(sha).to_have_text('a'*40)
+                expect(sha).to_be_visible()
+                assert sha.evaluate('''e => {
+                    const bounds=e.closest('article').getBoundingClientRect();
+                    const range=document.createRange(); range.selectNodeContents(e);
+                    return [...range.getClientRects()].every(r =>
+                        r.left >= bounds.left - 1 && r.right <= bounds.right + 1);
+                }'''), 'Commit SHA escapes review card: '+page.url
                 decision=page.locator(f'#review-task-{ids["task"]} form').filter(has=page.locator('select[name=operation]'))
                 decision.locator('select[name=operation]').select_option('approved')
                 decision.locator('input[name=note]').fill('RC verified review')
