@@ -138,7 +138,9 @@ function marketPage(PDO $db,array $user,array $input): array {
     $topics=query($db,'SELECT t.*,'.MARKET_DISPLAY_TITLE.' AS display_title,f.topic_id followed,p.last_ok thread_ok,p.last_error thread_error '.$base.' LEFT JOIN market_polls p ON p.source_key=t.source_key AND p.remote_id=t.remote_id WHERE '.$where.' ORDER BY t.id DESC LIMIT 31',$topicArgs)->fetchAll();
     [$manage,$ma]=projectRightScope($db,$u,'manage');
     $projects=query($db,"SELECT p.id,p.title FROM projects p WHERE ($manage) ORDER BY p.title,p.id",$ma)->fetchAll();
-    return marketNotificationPage($db,$u,$input)+['marketSources'=>$sources,'subscriptions'=>$subscriptions,'events'=>array_slice($events,0,30),'topics'=>array_slice($topics,0,30),'marketProjects'=>$projects,'nextEvent'=>$next,'nextTopic'=>count($topics)>30?(int)$topics[29]['id']:null,'marketFilter'=>['topic'=>$topicId,'q'=>$term,'source'=>$source,'followed'=>$watch?'1':'0','unread'=>$unread?'1':'0']];
+    $aiMarketProjects=[];if(aiEnabled()){try{$cfg=aiConfig();if(in_array('market_context',aiPolicy($db,(int)$u['organization_id'],$cfg)['data'],true))$aiMarketProjects=array_intersect_key(rightProjects($db,$u,'work'),$cfg['projects']);}catch(Problem){}}
+    $excerptPermissions=array_column(query($db,'SELECT topic_id,project_id FROM market_excerpt_permissions WHERE organization_id=? AND user_id=?',[$u['organization_id'],$u['id']])->fetchAll(),'project_id','topic_id');
+    return ['aiMarketProjects'=>$aiMarketProjects,'excerptPermissions'=>$excerptPermissions]+marketNotificationPage($db,$u,$input)+['marketSources'=>$sources,'subscriptions'=>$subscriptions,'events'=>array_slice($events,0,30),'topics'=>array_slice($topics,0,30),'marketProjects'=>$projects,'nextEvent'=>$next,'nextTopic'=>count($topics)>30?(int)$topics[29]['id']:null,'marketFilter'=>['topic'=>$topicId,'q'=>$term,'source'=>$source,'followed'=>$watch?'1':'0','unread'=>$unread?'1':'0']];
 }
 
 // Network work runs outside the DB lock. Expired or superseded results cannot overwrite a newer observation.
@@ -146,6 +148,7 @@ const MARKET_ACTIVE_POLL = "((p.remote_id=0 AND EXISTS(SELECT 1 FROM market_subs
 
 function marketClaim(PDO $db,int $now): ?array {
     return atomic($db,function() use($db,$now) {
+        marketExcerptPurge($db,$now);
         $sources=marketSources();
         $marks=implode(',',array_fill(0,count($sources),'?'));
         $row=query($db,"SELECT p.*,t.url FROM market_polls p LEFT JOIN market_topics t ON t.source_key=p.source_key AND t.remote_id=p.remote_id
@@ -215,6 +218,7 @@ function marketThread(PDO $db,array $poll,array $body,int $now): string {
     $marks=implode(',',array_fill(0,count($posts),'?'));
     $known=query($db,"SELECT post_id,digest FROM market_post_state WHERE topic_id=? AND post_id IN ($marks)",[$id,...array_keys($posts)])->fetchAll(PDO::FETCH_KEY_PAIR);
     if (!$old || $old['title']!==$current['title']) query($db,'UPDATE market_topics SET thread_title=? WHERE id=?',[$current['title'],$id]);
+    marketExcerptCapture($db,$id,$posts,$texts,$now,isset($poll['lease_until'])?min($now,(int)$poll['lease_until']-300):$now);
     foreach ($posts as $post=>$digest) {
         if (($known[$post]??null)===$digest) continue;
         if ($old && isset($known[$post])) marketEvent($db,$id,'post','Отредактировано сообщение #'.$post,$now,'thread',$post,word($texts[$post]??'',500,'Текст сообщения',false));

@@ -269,6 +269,11 @@ function handlePost(PDO $db, ?array $user): never {
             $result=aiDraftConfirm($db,$user,$pid,$proposal,$cfg,$recheck);unset($_SESSION['ai_draft']);
             if($result['text']!==null){header('Content-Type: text/plain; charset=utf-8');header('Content-Disposition: attachment; filename="workspace-'.$result['kind'].'-'.$pid.'.txt"');header('Cache-Control: private, no-store');echo $result['text'];exit;}
             $_SESSION['notice']='Черновик применён.';header('Location: '.$result['href'],true,303);exit;
+        case 'ai.market.grant':
+            if(($_POST['retain_consent']??'')!=='yes')throw new Problem('Подтвердите хранение выдержек.',422);
+            $pid=$projectId();$topic=numberId($_POST['id']??0);marketExcerptGrant($db,$user,$pid,$topic,workloadInt($_POST['days']??null,1,30),aiConfig(),time());go('context_ai',['kind'=>'market','project'=>$pid,'id'=>$topic]);
+        case 'ai.market.revoke':
+            $topic=numberId($_POST['id']??0);marketExcerptRevoke($db,$user,$topic);go('market',['topic'=>$topic]);
         case 'ai.context':
             if(($_POST['consent']??'')!=='yes')throw new Problem('Подтвердите передачу выбранного контекста в OpenAI.',422);
             $input=contextAiInput($_POST);$intent=choice($_POST['intent']??'',CONTEXT_AI_INTENTS[$input['kind']]);$cfg=aiConfig();

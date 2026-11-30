@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Workspace;
 use PDO;
 
-const AI_DATA=['tasks'=>'Задачи','milestones'=>'Вехи','releases'=>'Выпуски','budget'=>'Бюджет и отклонения','stages'=>'Согласование этапов','discrepancies'=>'Расхождения финансов','revisions'=>'Редакции договоров','review_context'=>'Контекст review и причины ожидания','shift_context'=>'Контекст дежурства и инцидентов'];
+const AI_DATA=['tasks'=>'Задачи','milestones'=>'Вехи','releases'=>'Выпуски','budget'=>'Бюджет и отклонения','stages'=>'Согласование этапов','discrepancies'=>'Расхождения финансов','revisions'=>'Редакции договоров','review_context'=>'Контекст review и причины ожидания','shift_context'=>'Контекст дежурства и инцидентов','market_context'=>'Публичные заказы и выдержки форума','order_terms'=>'Условия и объём клиентского заказа'];
 const AI_DEFAULT_DATA=['tasks','milestones','releases'];
 const AI_SENSITIVE=['budget','stages','discrepancies','revisions'];
 function aiModels(array $cfg): array {
@@ -29,7 +29,7 @@ function aiPolicySave(PDO $db,array $u,array $form,array $cfg): void {
     atomic($db,function()use($db,$u,$data,$model,$quota,$days,$version){$u=orgOwner($db,$u);$org=(int)$u['organization_id'];$old=query($db,'SELECT version FROM ai_org_policies WHERE organization_id=?',[$org])->fetchColumn();if((int)$old!==$version)throw new Problem('Политика изменена. Обновите страницу.',409);
         query($db,'INSERT INTO ai_org_policies(organization_id,data_types,model,daily_quota,retention_days,version) VALUES(?,?,?,?,?,?) ON CONFLICT(organization_id) DO UPDATE SET data_types=excluded.data_types,model=excluded.model,daily_quota=excluded.daily_quota,retention_days=excluded.retention_days,version=excluded.version',[$org,json_encode($data,JSON_THROW_ON_ERROR),$model,$quota,$days,$version+1]);
         // Previous answers must not survive a change of permitted data/model/retention.
-        query($db,'DELETE FROM ai_history WHERE organization_id=?',[$org]);auditEvent($db,$u,null,'ai.policy',$org,'version '.($version+1));
+        query($db,'DELETE FROM ai_history WHERE organization_id=?',[$org]);query($db,'DELETE FROM market_excerpt_permissions WHERE organization_id=?',[$org]);auditEvent($db,$u,null,'ai.policy',$org,'version '.($version+1));
     });
 }
 function aiRoleTopic(string $role,string $kind): string {return match($role){'owner'=>$kind==='client'?'stages':'budget','manager'=>'blockers','accountant','finance_reader'=>'discrepancies','legal','legal_reader'=>'revisions',default=>'overview'};}
@@ -45,7 +45,7 @@ function aiReserve(PDO $db,int $org,array $policy): void {
             WHERE ai_daily_usage.requests<?',[$org,$day,$policy['quota']])->rowCount()!==1) throw new Problem('Дневная квота AI организации исчерпана.',429);
     });
 }
-function aiPurge(PDO $db): int {aiOpsPurge($db);return query($db,'DELETE FROM ai_history WHERE expires_at<=?',[time()])->rowCount();}
+function aiPurge(PDO $db): int {aiOpsPurge($db);marketExcerptPurge($db,time());return query($db,'DELETE FROM ai_history WHERE expires_at<=?',[time()])->rowCount();}
 function aiFingerprint(array $context): string {return hash('sha256',json_encode($context,JSON_THROW_ON_ERROR));}
 function aiRemember(PDO $db,array $u,array $context,array $answer,array $policy): void {
     if($policy['days']===0)return;

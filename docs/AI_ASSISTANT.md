@@ -118,3 +118,7 @@ location ~ ^/(mcp|oauth/(authorize|token)|\.well-known/(oauth-authorization-serv
 ```
 
 Для Apache направьте эти же точные пути в `public/index.php`, сохраните `REQUEST_URI`, `HTTP_AUTHORIZATION` и Host. Не записывайте query string OAuth, заголовок Authorization или тело запроса в access/error logs. Используйте TLS и ограничение запросов на proxy. Не размещайте приложение под URL-префиксом при этой конфигурации. Метаданные доступны на `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource/mcp`. В custom MCP server ChatGPT укажите `https://workspace.example.org/mcp`, OAuth с predefined client ID и `none` (без client secret), scope `project:read`. Включите интеграцию в AI-ассистенте владельцем после MFA. В браузере войдите в Workspace, выберите нужную организацию и подтвердите MFA, затем запустите подключение в ChatGPT и выберите один проект на экране согласия. Если вход/MFA истекли, обновите их и повторите OAuth. Используйте только возможности ChatGPT, поддерживающие custom MCP с OAuth. Настройки и фактический callback сверять с https://developers.openai.com/plugins/build/auth. Проверить живое подключение и отзыв доступа на стенде до включения. Отзыв запрещает будущие чтения, не удаляет уже переданные в ChatGPT данные.
+
+## Расширение 2.4.0
+
+Разбор публичных объявлений и клиентских условий, сравнение разрешённых выдержек, черновик отклика, очередь review в передаче смены, дата источника и стоимость конкретного вызова: [CONTEXT_AI_240.md](CONTEXT_AI_240.md).

@@ -69,6 +69,7 @@ CajeerWorkspace PHP $version
   php bin/workspace doctor
   python3 tools/market_watch.py --limit 6
   php bin/workspace market:digest [LIMIT]
+  php bin/workspace market:purge-excerpts
   php bin/workspace market:status
   php bin/workspace upgrade [/абсолютный/путь/к/копии.sqlite]
   php bin/workspace migrations
@@ -206,6 +207,9 @@ try {
         case 'market:digest':
             if($argc>3)throw new Problem('Формат: market:digest [LIMIT]');
             echo json_encode(marketDeliverDigests($db,time(),$argc===3?numberId($argv[2]):100),JSON_THROW_ON_ERROR),PHP_EOL;break;
+        case 'market:purge-excerpts':
+            if($argc!==2)throw new Problem('Формат: market:purge-excerpts');
+            echo json_encode(['expired_deleted'=>atomic($db,fn()=>marketExcerptPurge($db,time()))],JSON_THROW_ON_ERROR),PHP_EOL;break;
         case 'market:status':
             if($argc!==2)throw new Problem('Формат: market:status');
             echo json_encode(marketStatus($db,time()),JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT),PHP_EOL;break;

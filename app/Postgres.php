@@ -69,6 +69,7 @@ const TRANSFER_TABLES = [
     'market_opportunities'=>'id','market_opportunity_terms'=>'opportunity_id,revision','market_opportunity_agreements'=>'opportunity_id','market_opportunity_conversions'=>'opportunity_id','market_opportunity_history'=>'id',
     'oss_line_policies'=>'line_id','oss_release_evidence'=>'release_id',
     'business_order_contracts'=>'order_id,revision_id','business_order_changes'=>'project_id,change_number','business_order_acts'=>'preparation_revision_id',
+    'market_excerpt_permissions'=>'organization_id,user_id,topic_id','market_excerpts'=>'organization_id,user_id,topic_id,post_id,observed_at,digest',
     'market_event_posts'=>'event_id','market_queries'=>'id','market_digest_settings'=>'organization_id,user_id','market_notifications'=>'organization_id,user_id,event_id',
 ];
 // Reject unexpected tables rather than silently dropping their rows during import.

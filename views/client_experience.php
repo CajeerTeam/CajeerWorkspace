@@ -1,6 +1,6 @@
 <?php namespace Workspace; ?>
 <section class="panel inset" aria-labelledby="client-next"><h2 id="client-next"><?= $experienceGuest?'Нужно от клиента':'Сводная карточка заказа' ?></h2>
-<?php if(!$experienceGuest&&aiProjectLinkEnabled((int)$order['project_id'])): ?><p><a href="<?= h(url('context_ai',['kind'=>'order','project'=>$order['project_id'],'id'=>$order['id']])) ?>">AI · Подготовить клиентский статус</a></p><?php endif ?>
+<?php if(!$experienceGuest&&aiProjectLinkEnabled((int)$order['project_id'])): ?><p><a href="<?= h(url('context_ai',['kind'=>'order','project'=>$order['project_id'],'id'=>$order['id']])) ?>">AI · Подготовить клиентский статус</a> · <a href="<?= h(url('context_ai',['kind'=>'terms','project'=>$order['project_id'],'id'=>$order['id']])) ?>">AI · Разобрать условия заказа</a></p><?php endif ?>
 <?php if(!$experience['actions']): ?><p>Нет ожидающих решений или выставленных счетов к оплате.</p><?php endif ?>
 <?php foreach($experience['actions'] as $a): ?><article class="client-stage"><h3><?= h($a['label']) ?></h3><p>Следующее действие: клиент · <?= h($a['due']?($a['kind']==='delivery'?'Срок этапа: ':'Срок оплаты: ').displayDate($a['due']):'Срок решения не установлен') ?></p>
 <?php if($experienceGuest): ?><a href="#<?= h($a['kind'].'-'.$a['id']) ?>">Открыть и выполнить</a><?php else: ?>
