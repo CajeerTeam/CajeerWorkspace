@@ -270,7 +270,7 @@ function ghClaim(PDO $db): ?array {
     return atomic($db,function()use($db){
         $now=time();
         foreach(query($db,"SELECT j.id,j.attempts,r.project_id FROM github_jobs j JOIN github_repositories r ON r.id=j.repository_binding WHERE j.state='running' AND j.lease_until<=?",[$now])->fetchAll() as $expired)relOutcome($db,(int)$expired['project_id'],'github',(int)$expired['id'],(int)$expired['attempts']>=GH_ATTEMPTS?'dead':'retry','lease_expired');
-        query($db,"UPDATE github_jobs SET state=CASE WHEN attempts>=? THEN 'dead' ELSE 'pending' END,claim=NULL,lease_until=NULL,available_at=?,finished_at=CASE WHEN attempts>=? THEN ? ELSE NULL END,last_error='Истёк срок аренды worker' WHERE state='running' AND lease_until<=?",[GH_ATTEMPTS,$now,GH_ATTEMPTS,$now,$now]);
+        query($db,"UPDATE github_jobs SET state=CASE WHEN attempts>=? THEN 'dead' ELSE 'pending' END,claim=NULL,lease_until=NULL,available_at=?,finished_at=CASE WHEN attempts>=? THEN CAST(? AS BIGINT) ELSE NULL END,last_error='Истёк срок аренды worker' WHERE state='running' AND lease_until<=?",[GH_ATTEMPTS,$now,GH_ATTEMPTS,$now,$now]);
         // Do not allow two workers to publish out-of-order snapshots for the same repository.
         $job=query($db,"SELECT j.* FROM github_jobs j JOIN github_repositories r ON r.id=j.repository_binding WHERE j.state='pending' AND j.available_at<=? AND r.active=1 AND r.generation=j.generation AND NOT EXISTS(SELECT 1 FROM github_jobs x WHERE x.repository_binding=j.repository_binding AND x.state='running') ORDER BY j.id LIMIT 1",[$now])->fetch();
         if(!$job||!relRate($db,'github',$now))return null;

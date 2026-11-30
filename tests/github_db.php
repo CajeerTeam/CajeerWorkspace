@@ -81,9 +81,20 @@ try {
     gcheck(!str_contains(json_encode(query($db,'SELECT * FROM github_task_links')->fetchAll()),'ghs_fixture_ephemeral_token'),'token not persisted');
     $page=ghPage($db,$owner,$p);gcheck(count($page['links'])===2&&count($page['jobs'])>0,'project interface data');
     $_SESSION=['csrf'=>'test'];ob_start();pageView('github','GitHub',$owner,$page);$html=ob_get_clean();gcheck(str_contains($html,'PR &lt;unsafe&gt;')&&!str_contains($html,'PR <unsafe>'),'remote title escaped');
+    // Exhausted leases must record an integer finish time, unlike retryable leases.
+    // Run on both native backends after the regular worker scenario.
+    $expiredLease=function(\PDO $db)use($p):void {
+        atomic($db,fn()=>ghQueue($db,entity($db,'SELECT * FROM github_repositories WHERE project_id=?',[$p])));
+        $claimed=ghClaim($db);gcheck($claimed!==null&&$claimed['task_id']===null,'lease exhaustion fixture claimed');
+        query($db,'UPDATE github_jobs SET attempts=?,lease_until=? WHERE id=?',[GH_ATTEMPTS,time()-1,$claimed['id']]);
+        $now=time();gcheck(ghClaim($db)===null,'exhausted lease is not retried');
+        $expired=entity($db,'SELECT * FROM github_jobs WHERE id=?',[$claimed['id']]);
+        gcheck($expired['state']==='dead'&&(int)$expired['finished_at']>=$now&&(int)$expired['finished_at']<=time()&&$expired['claim']===null,'exhausted lease records bigint finish time');
+    };
+    $expiredLease($db);
     if(in_array('--postgres',$argv,true)) {
         $report=migrateToPostgres($dir.'/source.sqlite');gcheck($report['tables']['github_task_links']['rows']===2,'PostgreSQL transfer');
-        $pg=postgresConnect();gcheck(ghTaskData($pg,$owner,$p,$task)['link']['data']['head_sha']===$fixture->sha,'PostgreSQL snapshot preserved');ghManual($pg,$p);gcheck(count(ghWork($pg,$app,10))===3,'PostgreSQL worker and sequences');$pg=null;
+        $pg=postgresConnect();gcheck(ghTaskData($pg,$owner,$p,$task)['link']['data']['head_sha']===$fixture->sha,'PostgreSQL snapshot preserved');ghManual($pg,$p);gcheck(count(ghWork($pg,$app,10))===3,'PostgreSQL worker and sequences');$expiredLease($pg);$pg=null;
     }
     echo "OK · $gh_checks проверок GitHub DB/worker\n";
 } finally {$db=null;gclean($dir);}

@@ -30,6 +30,20 @@ try {
     $r=pilotProbes($catalog,fn($m,$url,$h,$f)=>$url===connectionEndpoint($catalog['engine'])?['status'=>'ready','version'=>'9.9.9']:$transport($m,$url,$h,$f)); pilotExpect($r['engine']['status']==='version_mismatch','version drift');
     $r=pilotProbes($catalog,fn($m,$url,$h,$f)=>$url===connectionEndpoint($catalog['engine'])?['status'=>'ready']:$transport($m,$url,$h,$f)); pilotExpect($r['engine']['status']==='declared_version_only'&&$r['engine']['observed_version']===null,'no invented observed version');
     $db=database(true); addUser($db,'owner@example.test','Owner','owner','test-only-owner-password',true);
+    // connectionViews must join the outer SQLite transaction even on PHP 8.3,
+    // whose PDO::inTransaction() misses SQL-issued BEGIN IMMEDIATE.
+    pilotExpect(!transactionActive($db),'no transaction before snapshot');
+    atomic($db,function()use($db,$catalog){
+        pilotExpect(transactionActive($db),'outer transaction tracked');
+        pilotExpect(count(connectionViews($db,$catalog))===9,'snapshot joins outer transaction');
+        pilotExpect(transactionActive($db),'snapshot does not commit outer transaction');
+        pilotReject(fn()=>atomic($db,fn()=>throw new Problem('nested rollback fixture',409)),409);
+        pilotExpect(transactionActive($db),'nested rollback preserves outer transaction');
+    });
+    pilotExpect(!transactionActive($db),'transaction tracking cleared after commit');
+    pilotReject(fn()=>atomic($db,function()use($db,$catalog){connectionViews($db,$catalog);throw new Problem('outer rollback fixture',409);}),409);
+    pilotExpect(!transactionActive($db),'transaction tracking cleared after rollback');
+    pilotExpect(count(connectionViews($db,$catalog))===9&&!transactionActive($db),'standalone snapshot owns its transaction');
     $bad=$input; $bad['staff']['legal']['email']='owner@example.test'; pilotReject(fn()=>pilotSeed($db,1,$bad),422);
     pilotExpect((int)$db->query('SELECT COUNT(*) FROM projects')->fetchColumn()===0,'failed seed atomic');
     $seed=pilotSeed($db,1,$input); $p=$seed['projects']; $s=$seed['staff'];

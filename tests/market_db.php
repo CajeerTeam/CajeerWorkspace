@@ -38,7 +38,7 @@ function mkMarket(PDO $db,array $dev,array $owner,int $project): void {
     mkCheck($job['source']==='spigot'&&$job['remote']===0&&marketClaim($db,$n)===null,'single feed lease');
     $item=['id'=>17,'url'=>'https://spigotmc.ru/threads/task.17/','title'=>'Заказ PHP','hash'=>hash('sha256','body'),'replies'=>0,'published'=>$n-900];
     $feed=['status'=>'ok','items'=>[$item],'etag'=>'"a"'];
-    mkCheck(marketFinish($db,$job+$feed,$n)==='ok'&&marketFinish($db,$job+$feed,$n)==='superseded','atomic observation');
+    mkCheck(marketFinish($db,array_replace($job,$feed),$n)==='ok'&&marketFinish($db,array_replace($job,$feed),$n)==='superseded','atomic observation');
     $page=marketPage($db,$dev,['q'=>'заказ']);
     $id=(int)$page['topics'][0]['id'];
     mkCheck(count($page['events'])===1&&$page['events'][0]['kind']==='new','new topic and Unicode search');
@@ -55,6 +55,7 @@ function mkMarket(PDO $db,array $dev,array $owner,int $project): void {
     $first=['status'=>'ok','title'=>'Открыт · PHP','posts'=>[101=>hash('sha256','v1')]];
     marketFinish($db,$job+$first,$n+1);
     $feedJob=marketClaim($db,$n+901);
+    mkCheck($feedJob['remote']===0&&$feedJob['etag']==='"a"','conditional feed uses stored response ETag');
     mkCheck(marketClaim($db,$n+901)===null,'one active lease per source across feed and followed topics');
     marketFinish($db,$feedJob+['status'=>'same'],$n+901);
     $again=marketClaim($db,$n+901);
@@ -71,7 +72,8 @@ function mkMarket(PDO $db,array $dev,array $owner,int $project): void {
     mkCheck(!marketPage($db,$dev,['unread'=>'1'])['events'],'read cursor');
     $feedJob=marketClaim($db,$n+1801);
     $item['hash']=hash('sha256','changed');$item['replies']=1;
-    marketFinish($db,$feedJob+['status'=>'ok','items'=>[$item]],$n+1801);
+    marketFinish($db,array_replace($feedJob,['status'=>'ok','items'=>[$item],'etag'=>'','modified'=>'']),$n+1801);
+    mkCheck(query($db,"SELECT etag FROM market_polls WHERE source_key='spigot' AND remote_id=0")->fetchColumn()==='', 'response without validators clears prior ETag');
     mkCheck(count(marketPage($db,$owner,['unread'=>'1'])['events'])===2,'RSS changes reach non-followers');
     mkCheck(!marketPage($db,$dev,['unread'=>'1'])['events'],'no repeated RSS signals for follower');
     $again=marketClaim($db,$n+1801);
@@ -101,7 +103,7 @@ function mkNotifications(PDO $db,array $dev,array $owner): void {
     $job=marketClaim($db,$now);mkCheck($job['source']==='black'&&$job['remote']===0,'new feed claim');
     $item=['id'=>91,'url'=>'https://black-minecraft.com/threads/job.91/','title'=>'Нужен специалист','text'=>'ПЛАГИН на PHP','hash'=>hash('sha256','body'),'published'=>$now-120,'replies'=>0];
     $design=array_replace($item,['id'=>92,'url'=>'https://black-minecraft.com/threads/job.92/','title'=>'Дизайн','text'=>'Figma','hash'=>hash('sha256','design')]);
-    $observation=$job+['status'=>'ok','items'=>[$item,$design],'etag'=>'"b"'];
+    $observation=array_replace($job,['status'=>'ok','items'=>[$item,$design],'etag'=>'"b"']);
     mkCheck(marketFinish($db,$observation,$now)==='ok'&&marketFinish($db,$observation,$now)==='superseded','fenced delivery');
     mkCheck(marketPage($db,$dev,[])['digestPending']===1&&marketPage($db,$owner,[])['digestPending']===1,'distinct personal matches, overlap deduplicated');
     mkCheck(marketDeliverDigests($db,$now+899)['events']===0,'interval not elapsed');

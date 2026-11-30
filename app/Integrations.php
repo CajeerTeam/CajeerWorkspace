@@ -258,7 +258,7 @@ function syncConnections(PDO $db, array $items, ?callable $transport = null): in
 
 function connectionViews(PDO $db, ?array $items=null): array {
     $items ??= connections();
-    $ownTransaction = !$db->inTransaction();
+    $ownTransaction = !transactionActive($db);
     if ($ownTransaction) $db->beginTransaction();
     try {
         $results = [];

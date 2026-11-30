@@ -74,8 +74,17 @@ function database(bool $install = false, bool $upgrade = false, ?string $backupP
     return $db;
 }
 
+/** PDO before PHP 8.4 does not report SQLite transactions opened by BEGIN IMMEDIATE. */
+function atomicTransactions(): \WeakMap {
+    static $active=null;
+    return $active??=new \WeakMap();
+}
+function transactionActive(PDO $db): bool {
+    return isset(atomicTransactions()[$db]) || $db->inTransaction();
+}
+
 function atomic(PDO $db, callable $work): mixed {
-    static $active=null; $active??=new \WeakMap();
+    $active=atomicTransactions();
     if(isset($active[$db])) {
         $db->exec('SAVEPOINT workspace_nested');
         try { $result=$work(); $db->exec('RELEASE SAVEPOINT workspace_nested'); return $result; }
