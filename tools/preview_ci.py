@@ -131,14 +131,23 @@ def cleanup(api, ttl, teardown, now=None):
                 require(isinstance(statuses, list) and len(statuses)<=100, 'Invalid status list')
                 if statuses and max(statuses, key=lambda x:(timestamp(x['created_at']), x['id']))['state'] == 'inactive':
                     continue
-                if timestamp(row['created_at']) + ttl*3600 > now and pr_current(api, pr, sha):
-                    counts['kept'] += 1
-                    continue
+                if timestamp(row['created_at']) + ttl*3600 <= now:
+                    reason = 'ttl_expired'
+                else:
+                    pull = api(f'/pulls/{pr}')
+                    require(pull.get('number') == pr and pull.get('state') in ('open', 'closed') and SHA.fullmatch(pull.get('head', {}).get('sha', '')), 'Invalid PR identity')
+                    if pull['state'] == 'closed':
+                        reason = 'pr_closed'
+                    elif pull['head']['sha'] != sha:
+                        reason = 'sha_changed'
+                    else:
+                        counts['kept'] += 1
+                        continue
                 # The provider must delete the resource specific to this ID, never the entire PR environment.
                 env = {k:v for k,v in os.environ.items() if k not in ('GH_TOKEN','GITHUB_TOKEN')}
                 result = subprocess.run([str(script), str(ident), str(pr), sha], env=env, timeout=300, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 require(result.returncode == 0, 'Provider teardown failed')
-                api(f'/deployments/{ident}/statuses', {'state':'inactive','environment':row['environment'],'auto_inactive':False,'description':'Provider teardown completed'})
+                api(f'/deployments/{ident}/statuses', {'state':'inactive','environment':row['environment'],'auto_inactive':False,'description':'Workspace preview retired: '+reason})
                 counts['retired'] += 1
             except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
                 counts['failed'] += 1

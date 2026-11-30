@@ -442,6 +442,11 @@ function handlePost(PDO $db, ?array $user): never {
                 if($act==='release.cancel') releaseCancel($db,$user,$pid,$id,$version);
                 else { releaseManager($db,$user,$pid); releaseInspect($db,$user,$pid,$id,$version,$act==='release.confirm',GitHubApp::configured()); } }
             $_SESSION['notice']='Выпуск сохранён.'; go('releases',['project'=>$pid,'id'=>$id]);
+        case 'github.preview.rebuild':
+            $pid=$projectId();$tid=numberId($_POST['task_id']??0);
+            if(($_POST['confirm']??'')!=='yes')throw new Problem('Подтвердите повторный запуск CI.');
+            try{dxRebuild($db,$user,$pid,$tid,word($_POST['sha']??'',40,'SHA'),numberId($_POST['run_id']??0),numberId($_POST['attempt']??0),GitHubApp::configured());}catch(GitHubFailure $e){throw new Problem('GitHub не подтвердил доступ или запуск (HTTP '.$e->http.').',503);}
+            $_SESSION['notice']='GitHub принял запрос повторного запуска. Дождитесь новой сверки.';go('task',['id'=>$tid]);
         case 'github.link': case 'github.unlink': case 'github.sync': case 'github.disable':
             $pid=$projectId(); ghManage($db,$user,$pid,$act,$_POST); $_SESSION['notice']='Изменения GitHub сохранены.';
             if (in_array($act,['github.link','github.unlink'],true)) go('task',['id'=>numberId($_POST['task_id']??0)]);
@@ -794,6 +799,14 @@ function dispatch(PDO $db, ?array $user, string $page): void {
             $data['handoffPeople']=[];if(roleAllows($data['projectRole'],'work')&&(roleAllows($data['projectRole'],'manage')||(int)$t['assignee_id']===(int)$user['id'])&&$t['state']!=='done'&&$t['milestone_state']!=='closed')foreach(planningPeople($db,$user,$pid) as $uid=>$name)if((int)$uid!==(int)$user['id']&&(int)$uid!==(int)$t['assignee_id']&&roleAllows(projectRole($db,['id'=>$uid,'organization_id'=>$user['organization_id']],$pid),'work'))$data['handoffPeople'][$uid]=$name;
             $data['github']=ghTaskData($db,$user,$pid,(int)$t['id']);
             $data['developerExperience']=$data['github']?dxTask($data['github'],(int)$t['id'],time()):null;
+            if($data['developerExperience']){
+                $dx=&$data['developerExperience'];
+                if(roleAllows($data['projectRole'],'work'))$dx['internal_review']=dxInternalReview(leadLatestReview($db,$pid,(int)$t['id']),$data['github'],$dx);
+                if(($dx['rebuild']['state']??null)==='ready'){ $r=$dx['rebuild'];$detail=$data['github']['repository']['repository_id'].':'.$r['id'].':'.$r['attempt'].':'.$dx['sha'];
+                    if(query($db,"SELECT 1 FROM audit_events WHERE organization_id=? AND project_id=? AND event='github.preview.reserve' AND detail=? LIMIT 1",[$user['organization_id'],$pid,$detail])->fetchColumn())$dx['rebuild']['state']='requested';
+                }
+                unset($dx);
+            }
             $data['contractControl']=query($db,"SELECT c.kind,c.due_on,c.contract_id,CASE WHEN c.kind='obligation' THEN CASE WHEN o.state='open' THEN 1 ELSE 0 END ELSE CASE WHEN c.revision_id=(SELECT r.id FROM contract_revisions r WHERE r.contract_id=c.contract_id AND r.activated_at IS NOT NULL ORDER BY r.revision DESC LIMIT 1) THEN 1 ELSE 0 END END current_control FROM contract_controls c LEFT JOIN contract_obligations o ON o.id=c.obligation_id WHERE c.project_id=? AND c.task_id=?",[$pid,$t['id']])->fetch()?:null;
             if($data['contractControl']&&!roleAllows($data['projectRole'],'legal'))unset($data['contractControl']['contract_id']);
             $data['taskReleases']=roleAllows($data['projectRole'],'connections')?query($db,'SELECT r.id,r.tag,r.state FROM project_release_tasks rt JOIN project_releases r ON r.id=rt.release_id AND r.project_id=rt.project_id WHERE rt.project_id=? AND rt.task_id=? ORDER BY r.id DESC LIMIT 100',[$pid,$t['id']])->fetchAll():[];

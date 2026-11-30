@@ -21,6 +21,10 @@ final class GitHubFixture {
     public bool $suspended=false;
     public bool $fork=false;
     public string $previewState='success';
+    public int $runAttempt=1;
+    public string $runState='completed';
+    public int $reruns=0;
+    public bool $rerunFailure=false;
     public bool $all=false;
     public bool $wrongRepo=false;
     public bool $wrongScope=false;
@@ -40,6 +44,7 @@ final class GitHubFixture {
             if(($body['repository_ids']??[])!==[40])throw new \RuntimeException('Unexpected repository scope');
             $permissions=['metadata'=>'read','issues'=>'read','pull_requests'=>'read','checks'=>'read','statuses'=>'read'];
             foreach(['contents','deployments'] as $extra)if(($body['permissions'][$extra]??null)==='read')$permissions[$extra]='read';
+            if(in_array($body['permissions']['actions']??null,['read','write'],true))$permissions['actions']=$body['permissions']['actions'];
             if(($body['permissions']??[])!==$permissions)throw new \RuntimeException('Unexpected permissions');
             if($this->wrongPermissions)$permissions['issues']='write';
             return ['token'=>'ghs_fixture_ephemeral_token','expires_at'=>gmdate('c',time()+($this->expired?30:3600)),'permissions'=>$permissions,'repositories'=>[['id'=>$this->wrongRepo?41:40,'full_name'=>$this->name]]];
@@ -50,6 +55,11 @@ final class GitHubFixture {
         $base='/repos/'.$this->name;
         if($path===$base.'/issues/7')return ['number'=>7,'state'=>$this->issueState,'title'=>'Issue <unsafe>','updated_at'=>'2026-01-01T00:00:00Z'];
         if($path===$base.'/pulls/8')return ['number'=>8,'state'=>'open','title'=>'PR <unsafe>','updated_at'=>'2026-01-01T00:00:00Z','merged'=>false,'head'=>['sha'=>$this->sha,'repo'=>['id'=>$this->fork?41:40]],'base'=>['repo'=>['id'=>40]]];
+        if($path===$base.'/pulls/8/reviews?per_page=100&page=1')return [['id'=>88,'state'=>'APPROVED','commit_id'=>$this->sha,'user'=>['login'=>'reviewer'],'submitted_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-20)],['id'=>87,'state'=>'APPROVED','commit_id'=>str_repeat('f',40),'user'=>['login'=>'old-reviewer'],'submitted_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-40)]];
+        $run=['id'=>900,'workflow_id'=>70,'head_sha'=>$this->sha,'event'=>'pull_request','repository'=>['id'=>40],'head_repository'=>['id'=>$this->fork?41:40],'pull_requests'=>[['number'=>8,'base'=>['repo'=>['id'=>40]]]],'status'=>$this->runState,'run_attempt'=>$this->runAttempt,'created_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60)];
+        if($path===$base.'/actions/workflows/70/runs?head_sha='.$this->sha.'&event=pull_request&per_page=100&page=1')return ['total_count'=>1,'workflow_runs'=>[$run]];
+        if($path===$base.'/actions/runs/900')return $run;
+        if($method==='POST'&&$path===$base.'/actions/runs/900/rerun'){++$this->reruns;if($this->rerunFailure)throw new GitHubFailure(0);++$this->runAttempt;$this->runState='queued';return [];}
         if($path===$base.'/contents/.devcontainer/devcontainer.json?ref='.$this->sha){$blob='{"image":"php:8.4-cli"}';return ['type'=>'file','path'=>'.devcontainer/devcontainer.json','encoding'=>'base64','content'=>base64_encode($blob),'size'=>strlen($blob),'sha'=>sha1('blob '.strlen($blob)."\0".$blob)];}
         if($path===$base.'/deployments?environment=workspace-preview-pr-8&per_page=100&page=1')return [['id'=>123,'environment'=>'workspace-preview-pr-8','sha'=>$this->sha,'created_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-60),'transient_environment'=>true,'production_environment'=>false]];
         if($path===$base.'/deployments/123/statuses?per_page=100&page=1')return [['id'=>456,'state'=>$this->previewState,'environment'=>'workspace-preview-pr-8','created_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-30),'environment_url'=>'https://preview.example.test/p/123']];

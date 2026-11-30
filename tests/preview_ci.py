@@ -56,16 +56,18 @@ class PreviewTests(unittest.TestCase):
         d=self.deploy();self.success(d)
         self.assertEqual(ci.cleanup(self.api,1,self.script,self.api.now+3600)['retired'],1)
         self.assertEqual(self.api.statuses[d][-1]['state'],'inactive')
+        self.assertEqual(self.api.statuses[d][-1]['description'],'Workspace preview retired: ttl_expired')
         self.assertEqual(ci.cleanup(self.api,1,self.script,self.api.now+3601)['retired'],0)
         self.assertEqual(self.record.read_text(),f'{d} 8 {self.api.sha}\n')
     def test_closed_pr_cleanup(self):
         d=self.deploy();self.api.open=False
         self.assertEqual(ci.cleanup(self.api,2,self.script,self.api.now)['retired'],1)
         self.assertEqual(self.api.statuses[d][-1]['state'],'inactive')
+        self.assertEqual(self.api.statuses[d][-1]['description'],'Workspace preview retired: pr_closed')
     def test_new_sha_old_resource_only(self):
         first=self.deploy();self.api.sha='b'*40;second=self.deploy()
         self.assertEqual(ci.cleanup(self.api,2,self.script,self.api.now),{'retired':1,'failed':0,'kept':1})
-        self.assertEqual(self.record.read_text(),f'{first} 8 '+('a'*40)+'\n');self.assertEqual(self.api.statuses[second],[])
+        self.assertEqual(self.record.read_text(),f'{first} 8 '+('a'*40)+'\n');self.assertEqual(self.api.statuses[second],[]);self.assertEqual(self.api.statuses[first][-1]['description'],'Workspace preview retired: sha_changed')
     def test_failed_cleanup_not_marked_inactive(self):
         d=self.deploy();self.script.write_text('#!/bin/sh\nexit 9\n');self.api.open=False
         self.assertEqual(ci.cleanup(self.api,2,self.script,self.api.now)['failed'],1);self.assertEqual(self.api.statuses[d],[])

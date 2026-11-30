@@ -3,7 +3,7 @@ declare(strict_types=1);
 namespace Workspace;
 use PDO;
 
-const GH_EVENTS = ['issues','pull_request','check_run','check_suite','status','push','repository','installation','installation_repositories','deployment','deployment_status','ping'];
+const GH_EVENTS = ['issues','pull_request','pull_request_review','workflow_run','check_run','check_suite','status','push','repository','installation','installation_repositories','deployment','deployment_status','ping'];
 const GH_MAX_LINKS = 100;
 const GH_LEASE = 600;
 const GH_ATTEMPTS = 8;
@@ -45,6 +45,7 @@ function ghHttp(string $method,string $path,string $credential,?array $body=null
         CURLOPT_WRITEFUNCTION=>static function($ch,string $part) use(&$response): int { if(strlen($response)+strlen($part)>8*1024*1024)return 0; $response.=$part;return strlen($part); },
         CURLOPT_HEADERFUNCTION=>static function($ch,string $line) use(&$headers): int { if(str_contains($line,':')) { [$k,$v]=explode(':',$line,2); $headers[strtolower(trim($k))]=trim($v); } return strlen($line); }];
     if ($body!==null) $options[CURLOPT_POSTFIELDS]=json_encode($body,JSON_THROW_ON_ERROR);
+    elseif($method==='POST')$options[CURLOPT_POSTFIELDS]='';
     curl_setopt_array($ch,$options);
     try { $ok=curl_exec($ch); $status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE); } finally { curl_close($ch); }
     if ($ok===false) throw new GitHubFailure(0);
@@ -54,7 +55,7 @@ function ghHttp(string $method,string $path,string $credential,?array $body=null
         if (($headers['x-ratelimit-remaining']??null)==='0'&&asciiDigits($headers['x-ratelimit-reset']??'')) $retry=max($retry,min(time()+86400,(int)$headers['x-ratelimit-reset']));
         throw new GitHubFailure($status,$retry);
     }
-    if ($status===204) return [];
+    if ($status===204||($status===201&&$method==='POST'&&preg_match('~/actions/runs/[1-9][0-9]*/rerun$~',$path)&&trim($response)==='')) return [];
     try { $data=json_decode($response,true,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING); } catch (\JsonException) { throw new GitHubFailure(502); }
     if (!is_array($data)) throw new GitHubFailure(502);
     return $data;
@@ -71,31 +72,37 @@ final class GitHubApp {
     }
     private function request(string $method,string $path,string $token,?array $body=null): array { return ($this->http)($method,$path,$token,$body); }
     /** Confirm installation belongs to this app, is selected and not suspended. Scope token to one immutable repository ID. */
-    public function access(int $installation,int $repository,bool $contents=false,bool $deployments=false): array {
+    public function access(int $installation,int $repository,bool $contents=false,bool $deployments=false,?string $actions=null): array {
         $jwt=ghJwt($this->app,$this->pem);
         $info=$this->request('GET','/app/installations/'.$installation,$jwt);
         if (ghId($info['id']??null)!==$installation||ghId($info['app_id']??null)!==(int)$this->app||($info['repository_selection']??'')!=='selected'||!array_key_exists('suspended_at',$info)||$info['suspended_at']!==null) throw new GitHubFailure(403);
         $requested=['metadata'=>'read','issues'=>'read','pull_requests'=>'read','checks'=>'read','statuses'=>'read'];
         if ($contents) $requested['contents']='read';
         if ($deployments) $requested['deployments']='read';
+        if ($actions!==null) {if(!in_array($actions,['read','write'],true))throw new \LogicException('Invalid actions scope');$requested['actions']=$actions;}
         $token=$this->request('POST','/app/installations/'.$installation.'/access_tokens',$jwt,['repository_ids'=>[$repository],'permissions'=>$requested]);
         $value=$token['token']??null; $expires=is_string($token['expires_at']??null)?strtotime($token['expires_at']):false;
         if (!is_string($value)||!preg_match('/\A[A-Za-z0-9._~+\/=\-]{10,4096}\z/',$value)||$expires===false||$expires<=time()+180||$expires>time()+3700) throw new GitHubFailure(502);
         $permissions=$token['permissions']??null;
         if (!is_array($permissions)) throw new GitHubFailure(502);
-        foreach (array_keys($requested) as $permission) if (($permissions[$permission]??null)!=='read') throw new GitHubFailure(403);
-        foreach($permissions as $permission=>$level) if($level!=='read') throw new GitHubFailure(403);
+        foreach ($requested as $permission=>$level) if (($permissions[$permission]??null)!==$level) throw new GitHubFailure(403);
+        foreach($permissions as $permission=>$level) if($level!=='read'&&($permission!=='actions'||$actions!=='write'||$level!=='write')) throw new GitHubFailure(403);
         $repos=$token['repositories']??[];
         if (!is_array($repos)||count($repos)!==1||ghId($repos[0]['id']??null)!==$repository) throw new GitHubFailure(403);
         $listing=$this->request('GET','/installation/repositories?per_page=100',$value);
         $selected=$listing['repositories']??null;
         if (($listing['total_count']??null)!==1||!is_array($selected)||count($selected)!==1||ghId($selected[0]['id']??null)!==$repository) throw new GitHubFailure(403);
-        return ['name'=>ghName($selected[0]['full_name']??null),'repository'=>$repository,'token'=>$value,'expires'=>$expires];
+        return ['name'=>ghName($selected[0]['full_name']??null),'repository'=>$repository,'token'=>$value,'expires'=>$expires,'actions'=>$actions];
     }
     /** Release reads are scoped to the repository returned by access(). */
     public function releaseRead(array $access,string $suffix): array {
         $base='/repos/'.implode('/',array_map('rawurlencode',explode('/',ghName($access['name']))));
         return $this->request('GET',$base.$suffix,$access['token']);
+    }
+    public function rerunPreview(array $access,int $run): void {
+        if(($access['actions']??null)!=='write')throw new GitHubFailure(403);
+        $base='/repos/'.implode('/',array_map('rawurlencode',explode('/',ghName($access['name']))));
+        $this->request('POST',$base.'/actions/runs/'.ghId($run).'/rerun',$access['token']);
     }
     public function snapshot(array $access,string $kind,int $number): array {
         if (!in_array($kind,['issue','pull'],true)) throw new \LogicException('Invalid kind');
@@ -123,7 +130,7 @@ final class GitHubApp {
             }
             if(count($seen)!==$expected) $result['complete']=false;
             $status=$this->request('GET',$base.'/commits/'.$sha.'/status?per_page=1',$token);
-            if (($status['sha']??null)!==$sha||!in_array($status['state']??null,['pending','success','failure'],true)) throw new GitHubFailure(502);
+            if (($status['sha']??null)!==$sha||!in_array($status['state']??null,['pending','success','failure','error'],true)) throw new GitHubFailure(502);
             $result['commit_status']=$status['state'];
             $current=$this->request('GET',$base.'/pulls/'.$number,$token);
             if (($current['head']['sha']??null)!==$sha || ($current['state']??null)!==$result['state'] || ($current['merged']??null)!==$result['merged']) throw new GitHubFailure(409);
@@ -239,7 +246,7 @@ function ghReceive(PDO $db,string $raw,string $signature,string $delivery,string
             $id=ghId($payload['repository']['id']??null);$r=query($db,'SELECT * FROM github_repositories WHERE installation_id=? AND repository_id=? AND active=1',[$installation,$id])->fetch();
             if($r) {
                 if($event==='repository'&&in_array($action,['deleted','transferred'],true)) ghDeactivate($db,$r,'GitHub: repository deleted or transferred');
-                elseif(in_array($event,['issues','pull_request'],true)) {
+                elseif(in_array($event,['issues','pull_request','pull_request_review'],true)) {
                     $kind=$event==='issues'?'issue':'pull'; $object=$payload[$event==='issues'?'issue':'pull_request']??[];
                     ghQueueRepository($db,$r,$kind,ghId($object['number']??null));
                 } elseif(in_array($event,['deployment','deployment_status'],true)) {
@@ -359,5 +366,5 @@ function ghTaskData(PDO $db,array $user,int $project,int $task): ?array {
     $repo=query($db,'SELECT * FROM github_repositories WHERE project_id=?',[$project])->fetch();if(!$repo)return null;
     $link=query($db,'SELECT * FROM github_task_links WHERE task_id=? AND project_id=?',[$task,$project])->fetch();
     $pending=$link&&(bool)query($db,"SELECT 1 FROM github_jobs WHERE repository_binding=? AND generation=? AND task_id=? AND link_version=? AND state IN ('pending','running') LIMIT 1",[$repo['id'],$repo['generation'],$task,$link['version']])->fetchColumn();
-    return ['repository'=>$repo,'link'=>$link?ghLinkData($link,$repo):null,'manage'=>roleAllows($role,'manage'),'pending'=>$pending];
+    return ['repository'=>$repo,'link'=>$link?ghLinkData($link,$repo):null,'manage'=>roleAllows($role,'manage'),'pending'=>$pending,'rebuild'=>dxRebuildRole($role),'role'=>$role];
 }

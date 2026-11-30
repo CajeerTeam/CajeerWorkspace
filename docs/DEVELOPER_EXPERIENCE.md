@@ -53,3 +53,28 @@ python3 tools/preview_ci.py cleanup --ttl-hours 24 --teardown /trusted/ci/remove
 - Локальные команды: `php tests/developer_experience_unit.php`, `php tests/github_unit.php`, `python3 -B tests/preview_ci.py`, `php tests/github_db.php` и `php tests/github_db.php --postgres` на подготовленном сервере. Тестовые API fixtures и тестовый teardown не считаются живым подтверждением CI или инфраструктуры.
 
 Справочные спецификации: [GitHub Deployments](https://docs.github.com/en/rest/deployments/deployments), [Deployment statuses](https://docs.github.com/en/rest/deployments/statuses), [VS Code CLI](https://code.visualstudio.com/docs/configure/command-line).
+
+
+## 2.2.1: рабочее место на одном SHA и повторный запуск
+
+Карточка задачи объединяет подтверждённый PR head, blob devcontainer, check runs и combined commit status, временный deployment, GitHub review с `commit_id` равным head и последнее внутреннее review Workspace с тем же binding/generation/link version/PR/SHA. Исторический внутренний review отмечен отдельно, GitHub review других коммитов подсчитываются отдельно; прежние решения не являются одобрением нового SHA. При отсутствии полной выборки или свежей сверки результат не считается подтверждением готовности. Полученные review — история, а не вычисление branch protection. Worker получает `pull_request_review` и `workflow_run` webhooks после включения соответствующих подписок. Периодическая сверка остаётся обязательной.
+
+TTL отсчитывается от `created_at` deployment по текущей политике, а не от даты последнего посещения. После истечения URL скрывается; новый SHA, закрытие PR и неактуальная сверка также скрывают URL. Cleanup после реального удаления отправляет `inactive` с причиной `ttl_expired`, `pr_closed` или `sha_changed`. Старые или сторонние inactive без известной причины помечаются как неподтверждённая причина.
+
+### Явное включение повторного запуска
+
+Прежняя конфигурация без `workflow_id` остаётся только для чтения. Для конкретного репозитория оператор может добавить числовой ID **выделенного workflow preview**, не произвольное имя/URL, например:
+
+```ini
+WORKSPACE_GITHUB_PREVIEWS={"40":{"host":"preview.example.org","ttl_hours":24,"workflow_id":70}}
+```
+
+Узнать реальный ID можно в GitHub: `gh api repos/OWNER/REPO/actions/workflows --jq '.workflows[] | [.id,.path]'`. Выбрать выделенный доверенный preview workflow, запускаемый на `pull_request` из того же репозитория. Он не должен выполнять production-публикацию, иметь production-секреты или принимать непроверенный код с привилегиями. В CI используйте точный head SHA и `preview_ci.py start/status`, которые проверяют текущий PR; не подменяйте его merge SHA. Окружение должно защищать доступ самостоятельно.
+
+В GitHub App включить **Actions: read & write**, одобрить изменение разрешений установки, подписать `Workflow run` и `Pull request review`. Для фонового чтения запрашивается токен `actions: read`, только для явного повтора — `actions: write` на один immutable repository ID; остальные выданные права должны оставаться read-only. Веб-процессу для этого действия нужен доступ к RSA-файлу GitHub App вне public (как для проверки release); отдельный сервисный пользователь и закрытые права на файл обязательны. Без write-разрешения повтор будет отклонён GitHub. Обычная синхронизация не использует write token.
+
+После настройки выполнить `php bin/workspace github:sync` и `php bin/workspace github:work 10`. В задаче владелец, менеджер проекта или оператор с подтверждённым MFA может запросить повтор **завершённого** запуска выбранного workflow, если список запусков полон и подтверждены точный SHA, PR, repository, head repository и attempt. Fork, отсутствие однозначной связи PR, устаревшие снимки, незавершённый run, изменённая политика/привязка или отозванные полномочия блокируют запрос. Исполнитель и читатель интеграций видят состояние, но не имеют права запуска. GitHub rerun повторяет существующий workflow, а не создаёт новый произвольный запуск; если run на SHA отсутствует, дождаться штатного CI.
+
+Перед внешним POST приложение сохраняет аудиторскую запись `github.preview.reserve` с repository/run/attempt/SHA; независимо от двойной отправки формы эта попытка не повторяется. Результат аудируется как `github.preview.requested` или `github.preview.unconfirmed`, ставится сверка репозитория. HTTP-успех означает принятие запроса GitHub, не готовность preview. При потере ответа, ошибке после резерва или остановке процесса проверить Actions и аудит; повтор этой попытки из Workspace запрещён даже если GitHub её не принял. Оператор может выполнить явно проверенный ручной rerun на GitHub, после чего дождаться новой сверки с новым attempt. Не удалять аудиторскую запись для обхода защиты.
+
+Обновление 2.2.0 → 2.2.1 не меняет схему 58. Старые снимки совместимы, новые review/Actions появятся после сверки. Дополнительные проверки: `php tests/developer_experience_unit.php`, `php tests/github_db.php` (и `--postgres` на подготовленной среде), `python3 -B tests/preview_ci.py`. Для production подтвердить реальный запуск и очистку на настроенном CI/хостинге, а не только на API-фикстурах.
