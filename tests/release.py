@@ -41,6 +41,12 @@ class ReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(a) as z:
             self.assertIn('database/003.sql', z.namelist())
             self.assertIn('SHA256SUMS', z.namelist())
+            for doc in ('README.md', 'CHANGELOG.md', 'ROADMAP.md', 'CONTRIBUTING.md',
+                        'docs/README.md', 'docs/HISTORY.md', 'docs/workspace-product.md',
+                        'docs/workspace-installation.md', 'docs/workspace-upgrade-2.5.0.md',
+                        f'docs/releases/{VERSION}.md'):
+                self.assertIn(doc, z.namelist())
+                self.assertTrue(z.read(doc).strip(), doc)
             self.assertNotIn('config/connections.local.json', z.namelist())
             self.assertNotIn('.env', z.namelist())
             self.assertFalse(any(n.startswith('var/') for n in z.namelist()))

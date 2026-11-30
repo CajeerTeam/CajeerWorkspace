@@ -1,5 +1,13 @@
-# Security policy
+# Политика безопасности
 
-Report suspected vulnerabilities privately through [GitHub Security Advisories](https://github.com/CajeerTeam/CajeerWorkspace/security/advisories/new) if private vulnerability reporting is enabled. If unavailable, request a private contact through [GitHub Issues](https://github.com/CajeerTeam/CajeerWorkspace/issues) without posting vulnerability details. Do not expose credentials, client documents, reproduction against a real third-party tenant, or personal data. Include affected version, minimal isolated reproduction, impact and mitigations privately.
+## Сообщение об уязвимости
 
-The maintained release line is 2.0.x after official signed publication. No response deadline or security support end date is promised here. Operators must independently pin the release public key, restrict data and secrets outside the docroot, and verify updates using the documented trust procedure. If a signing key is compromised, suspend publication and automatic updates, rotate trust independently, investigate installed packages and reassess previously signed releases. See [production admission](docs/PRODUCTION.md) and [support](SUPPORT.md).
+Используйте [GitHub Security Advisories](https://github.com/CajeerTeam/CajeerWorkspace/security/advisories/new), если приватная отправка включена. Если недоступна, запросите приватный канал через [Issues](https://github.com/CajeerTeam/CajeerWorkspace/issues), не публикуя деталей уязвимости.
+
+Передайте приватно затронутую версию, минимальное воспроизведение на изолированной установке, влияние и возможные меры снижения риска. Не раскрывайте токены, ключи, клиентские документы, персональные данные и воспроизведение против чужого рабочего пространства.
+
+## Версии и эксплуатация
+
+Текущая версия исходников — 2.5.0. Статус официальных подписанных выпусков проверяйте в [GitHub Releases](https://github.com/CajeerTeam/CajeerWorkspace/releases); номер исходников не устанавливает срок поддержки или факт сертификации. Срок ответа и дата окончания поддержки не обещаны.
+
+Закрепляйте ключ выпуска независимо, храните секреты и данные вне docroot, проверяйте подписи. При компрометации ключа остановите публикацию и автоматические обновления, выполните независимую ротацию доверия, проверку установленных пакетов и переоценку прежних выпусков. См. [Production](docs/PRODUCTION.md), [Recovery](docs/RECOVERY.md), [Поддержка](SUPPORT.md).
