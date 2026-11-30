@@ -5,7 +5,7 @@ $hidden=static function(string $act,int $version=0,?int $sid=null) use($project,
 $selectedId=$sprint?(int)$sprint['id']:null;
 $editable=$work&&(!$own||in_array($own['status'],['draft','rejected'],true));
 ?>
-<p><a href="<?= h(url('project',['id'=>$project])) ?>">← <?= h($p['title']) ?></a></p>
+<p><a href="<?= h(url('project',['id'=>$project])) ?>">← <?= h($p['title']) ?></a><?php if($work): ?> · <a href="<?= h(url('personal_workload',['week'=>$week])) ?>">Моя загрузка во всех организациях</a><?php endif ?></p>
 <form method="get" class="inline"><input type="hidden" name="p" value="workload"><input type="hidden" name="project" value="<?= h($project) ?>"><label>Неделя (понедельник)<input type="date" name="week" value="<?= h($week) ?>" required></label><label>Спринт<select name="sprint"><?php selectOptions([''=>'Последний']+array_column($sprints,'title','id'),$selectedId) ?></select></label><button class="secondary">Открыть</button></form>
 <?php if ($work): ?>
 <section class="panel inset"><h2>Спринты</h2>

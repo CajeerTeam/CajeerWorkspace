@@ -114,6 +114,7 @@ if ($user && !empty($user['organization_id'])) {
     if (can($user,'people')) $nav['team']='Команда';
 }
 if ($user && updateAdmin($user)) $nav['workspace_updates']='Обновления Workspace';
+if ($user && !empty($user['organization_id'])) $nav['personal_workload']='Моя загрузка';
 if ($user) { $nav['accountant_review']='Мои внешние проверки'; $nav['invite']='Приглашение'; $nav['security']='Безопасность'; }
 if ($user && $emergency) $nav=['security'=>'Безопасность'];
     return $nav;
@@ -122,7 +123,7 @@ if ($user && $emergency) $nav=['security'=>'Безопасность'];
 function workspaceNavGroups(array $nav): array {
     $definitions=[
         'Сегодня'=>['overview'], 'Проекты'=>['projects'], 'Поиск'=>['search'],
-        'Работа'=>['assistant','market','opportunities','notifications','digest','portfolio','company','capacity','clients','team','catalog'],
+        'Работа'=>['personal_workload','assistant','market','opportunities','notifications','digest','portfolio','company','capacity','clients','team','catalog'],
         'Бизнес'=>['finance','payments','invoices','economics','approved_acts','closeout','accountant_grants','accountant_review','accounting','books','bank','tax','documents','contracts','preparation','signing','retention'],
         'Управление'=>['connections','logs','bots','incidents','engine','book','forum','lite','editorial','reliability','audit','workspace_updates','invite','security'],
     ];

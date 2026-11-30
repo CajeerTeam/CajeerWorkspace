@@ -56,7 +56,8 @@ class CatalogSchema(unittest.TestCase):
             self.db.execute("INSERT INTO incidents(id,organization_id,project_id,source,fingerprint,condition_code,object_id,environment,responsible_id,severity,detected_at,first_signal_at,last_signal_at,response_due,state) VALUES(?,1,1,'servers',?,'servers.offline',1,'prod',?,'error',100,100,100,200,'open')",(id,f'{id:064d}',owner))
             self.db.execute('INSERT INTO ops_service_incidents(project_id,service_id,incident_id,recovery_minutes,linked_at) VALUES(1,1,?,60,100)',(id,))
         source=(ROOT/'app/ServiceCatalog.php').read_text()
-        sql=re.search(r'\$rows=query\(\$db,"(SELECT r\.\*,t\.title,t\.assignee_id,t\.due_on,COALESCE.*? LIMIT 101)",',source).group(1)
+        coordination=(ROOT/'app/TeamCoordination.php').read_text()
+        sql=re.search(r'\$sql="(SELECT r\.\*,t\.title,t\.assignee_id,t\.due_on,.*?NOT EXISTS\(SELECT 1 FROM lead_review_events n WHERE n.previous_id=r.id\))"',coordination).group(1)+' ORDER BY waiting_since,r.id LIMIT 101' 
         self.db.row_factory=sqlite3.Row
         rows=self.db.execute(sql,(1,)).fetchall();self.assertEqual(len(rows),1);self.assertEqual((rows[0]['id'],rows[0]['waiting_since'],rows[0]['created_at']),(2,100,150))
         sql=re.search(r'\$ids=query\(\$db,"(SELECT i\.id FROM catalog_sites.*? ORDER BY i\.id)",',source).group(1)

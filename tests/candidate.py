@@ -88,13 +88,15 @@ class CandidateTests(unittest.TestCase):
     def test_unchanged_postgres_sequence(self):
         import copy
         before={'schema':candidate.OLD_SCHEMA,'cash':[],'ledger':[],'objects':[],'sequences':{'old_id_seq':{'last_value':3,'is_called':True}},'tables':{'schema_migrations':{'rows':candidate.OLD_SCHEMA},'old':{'rows':2,'sha256':'a'*64}}}
-        after=copy.deepcopy(before)
+        after=copy.deepcopy(before);after['schema']=candidate.SCHEMA;after['tables']['schema_migrations']['rows']=candidate.SCHEMA
+        after['tables'].update({k:{'rows':0,'sha256':'a'*64} for k in ('catalog_shift_snapshots','catalog_shift_reviews')})
+        migrated59=copy.deepcopy(after)
         self.assertTrue(candidate.migrated_matches(before,after))
         after['sequences']['old_id_seq']['last_value']=4
         self.assertFalse(candidate.migrated_matches(before,after))
-        after=copy.deepcopy(before);after['tables']['old']['sha256']='b'*64
+        after=copy.deepcopy(migrated59);after['tables']['old']['sha256']='b'*64
         self.assertFalse(candidate.migrated_matches(before,after))
-        after=copy.deepcopy(before);after['tables']['unexpected']={'rows':0,'sha256':'0'*64}
+        after=copy.deepcopy(migrated59);after['tables']['unexpected']={'rows':0,'sha256':'0'*64}
         self.assertFalse(candidate.migrated_matches(before,after))
         old=copy.deepcopy(before);old['schema']=54;old['tables']['schema_migrations']['rows']=54
         migrated=copy.deepcopy(old);migrated['schema']=55;migrated['tables']['schema_migrations']['rows']=55
